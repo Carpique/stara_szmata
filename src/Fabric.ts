@@ -2,7 +2,8 @@ import { ClothPresets, createClothGrid, createWorld, type ClothBody, type World 
 import { createGeometryFromCloth, createThreeBinding, createThreeSyncGroup, getWebGPUDevice, type ThreeBinding, type ThreeSyncGroup } from 'nedo-web-sim/three';
 import { DoubleSide, Mesh, MeshStandardMaterial, type Scene, type WebGPURenderer } from 'three/webgpu';
 
-export const FIXED_DT = 1 / 180;
+/** On an M4 the default fabric needs the GPU for 23 ms per 33 ms at this step, which leaves room for MediaPipe; at 1/120 s it needs 34. */
+export const FIXED_DT = 1 / 90;
 
 export type FabricMaterial = keyof typeof ClothPresets;
 export const FABRIC_MATERIALS = Object.keys(ClothPresets) as FabricMaterial[];
@@ -61,15 +62,15 @@ export class Fabric {
     return this.body?.vertexCount ?? 0;
   }
 
-  /** Destroys the fabric there is and drops a new one. */
-  drop(o: FabricOptions) {
+  /** Destroys the fabric there is and drops a new one, its middle above `over`. */
+  drop(o: FabricOptions, over: { x: number; z: number }) {
     this.destroy();
     const grid = createClothGrid({
       width: o.width,
       height: o.length,
       segmentsX: Math.round(o.width / o.spacing),
       segmentsY: Math.round(o.length / o.spacing),
-      center: [0, o.dropHeight, 0],
+      center: [over.x, o.dropHeight, over.z],
       rotationY: (Math.random() - 0.5) * 0.6,
     });
     this.body = this.world.addCloth({ positions: grid.positions, triangles: grid.triangles, material: physics(o.material) });
@@ -98,7 +99,7 @@ export class Fabric {
     return this.body ? this.body.readPositions() : Promise.resolve(new Float32Array());
   }
 
-  private destroy() {
+  destroy() {
     if (!this.body || !this.mesh || !this.binding) return;
     this.scene.remove(this.mesh);
     this.group.remove(this.binding);

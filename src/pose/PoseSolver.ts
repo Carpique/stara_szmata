@@ -1,30 +1,6 @@
 import { Quaternion, Vector3 } from 'three';
 import { ARM_CLEARANCE, BODY, RADIUS, TORSO } from './body';
-import { LM, type Point, type PoseClip } from './recording';
-
-type Bone =
-  | 'spine' | 'head' | 'hips' | 'shoulders'
-  | 'leftUpperArm' | 'rightUpperArm' | 'leftForearm' | 'rightForearm'
-  | 'leftThigh' | 'rightThigh' | 'leftShin' | 'rightShin';
-
-type Limb = Exclude<Bone, 'spine' | 'head' | 'hips' | 'shoulders'>;
-
-/** Each limb's landmarks, and which way it leans in depth when foreshortened (+1: towards the camera). */
-const LIMBS: Record<Limb, { from: number; to: number; depth: 1 | -1 }> = {
-  leftUpperArm: { from: LM.leftShoulder, to: LM.leftElbow, depth: 1 },
-  rightUpperArm: { from: LM.rightShoulder, to: LM.rightElbow, depth: 1 },
-  leftForearm: { from: LM.leftElbow, to: LM.leftWrist, depth: 1 },
-  rightForearm: { from: LM.rightElbow, to: LM.rightWrist, depth: 1 },
-  // knees bend forwards only: the thigh comes to the front, the shin goes to the back
-  leftThigh: { from: LM.leftHip, to: LM.leftKnee, depth: 1 },
-  rightThigh: { from: LM.rightHip, to: LM.rightKnee, depth: 1 },
-  leftShin: { from: LM.leftKnee, to: LM.leftAnkle, depth: -1 },
-  rightShin: { from: LM.rightKnee, to: LM.rightAnkle, depth: -1 },
-};
-const LIMB_NAMES = Object.keys(LIMBS) as Limb[];
-
-/** How long each limb looks (in image heights) when it lies flat in the image plane. */
-export type LimbLengths = Record<Limb, number>;
+import { BONES, clamp, restingPose, type Directions } from './directions';
 
 const JOINTS = [
   'pelvis', 'neck', 'headLow', 'headHigh',
@@ -33,113 +9,57 @@ const JOINTS = [
 ] as const;
 export type Joint = (typeof JOINTS)[number];
 
-const SMOOTHING = 0.06; // s
 const MAX_ANGULAR_SPEED = 12; // rad/s; also what carries the avatar over the loop's seam
-/** A limb this close to its full length counts as flat: near it, depth would be mostly landmark noise. */
-const FLAT = 0.95;
-const MAX_SPINE_LEAN = 0.6;
-const MAX_HEAD_LEAN = 0.5;
-const MAX_HIP_TILT = 0.25;
-const MAX_SHOULDER_TILT = 0.4;
-const MAX_SWAY = 0.35; // m
-
 const UP = new Vector3(0, 1, 0);
 const FORWARD = new Vector3(0, 0, 1);
 
-/** The 90th percentile over the clip: the limb seen flat, without the odd stray landmark. */
-export function measureLimbs(clip: PoseClip): LimbLengths {
-  const lengths = {} as LimbLengths;
-  for (const name of LIMB_NAMES) {
-    const { from, to } = LIMBS[name];
-    const seen = clip.frames
-      .map(({ points: p }) => Math.hypot(p[to].x - p[from].x, p[to].y - p[from].y))
-      .sort((a, b) => a - b);
-    lengths[name] = seen[Math.floor(seen.length * 0.9)];
-  }
-  return lengths;
-}
-
-/** The hips' usual place across the image, and image heights per metre of the avatar. */
-export function measurePlacement(clip: PoseClip) {
-  const median = (v: number[]) => v.sort((a, b) => a - b)[v.length >> 1];
-  const hipX = median(clip.frames.map(({ points: p }) => (p[LM.leftHip].x + p[LM.rightHip].x) / 2));
-  const torso = median(clip.frames.map(({ points: p }) => Math.hypot(
-    (p[LM.leftShoulder].x + p[LM.rightShoulder].x - p[LM.leftHip].x - p[LM.rightHip].x) / 2,
-    (p[LM.leftShoulder].y + p[LM.rightShoulder].y - p[LM.leftHip].y - p[LM.rightHip].y) / 2,
-  )));
-  return { hipX, perMetre: torso / BODY.spine };
-}
-
 /**
- * Turns 2D pose landmarks into joints of a 3D body with fixed proportions. The landmarks give the bones' directions;
- * depth comes from how much shorter than its real length a limb looks. The body faces the camera (+z), its left at +x.
+ * Moves a 3D body with fixed proportions towards the poses it is given. Those say only where the bones point; the
+ * lengths, the joints' limits and speeds, the room between arms and torso and the feet on the ground are up to here.
  */
 export class PoseSolver {
-  /** joint positions in metres, the ground at y = 0 */
+  /** joint positions in metres, the ground at y = 0, the hips always at the middle (x = z = 0) */
   readonly joints = Object.fromEntries(JOINTS.map((j) => [j, new Vector3()])) as Record<Joint, Vector3>;
-  private readonly dirs: Record<Bone, Vector3>;
-  private readonly targets: Record<Bone, Vector3>;
-  private sway = 0;
-  private started = false;
-  private readonly lengths: LimbLengths;
-  private readonly placement: { hipX: number; perMetre: number };
+  /** the time constant (s) the body follows the pose with */
+  smoothing = 0.06;
+  private readonly dirs: Directions;
+  private readonly wanted = restingPose();
 
-  constructor(lengths: LimbLengths, placement: { hipX: number; perMetre: number }) {
-    this.lengths = lengths;
-    this.placement = placement;
-    const bones = ['spine', 'head', 'hips', 'shoulders', ...LIMB_NAMES] as Bone[];
-    this.dirs = Object.fromEntries(bones.map((b) => [b, new Vector3()])) as Record<Bone, Vector3>;
-    this.targets = Object.fromEntries(bones.map((b) => [b, new Vector3()])) as Record<Bone, Vector3>;
-  }
-
-  /** Moves the body towards the pose `p`, `dt` seconds after the previous call. The first call snaps to it. */
-  update(p: Point[], dt: number) {
-    this.readTargets(p);
-    const sway = clamp(((p[LM.leftHip].x + p[LM.rightHip].x) / 2 - this.placement.hipX) / this.placement.perMetre, MAX_SWAY);
-    if (!this.started) {
-      this.started = true;
-      this.sway = sway;
-      for (const b in this.dirs) this.dirs[b as Bone].copy(this.targets[b as Bone]);
-    } else {
-      const k = 1 - Math.exp(-dt / SMOOTHING);
-      this.sway += (sway - this.sway) * k;
-      for (const b in this.dirs) turnTowards(this.dirs[b as Bone], this.targets[b as Bone], k, MAX_ANGULAR_SPEED * dt);
-    }
+  /** Starts in the pose `target`. */
+  constructor(target: Directions) {
+    this.want(target);
+    this.dirs = Object.fromEntries(BONES.map((b) => [b, this.wanted[b].clone()])) as Directions;
     this.placeJoints();
   }
 
-  private readTargets(p: Point[]) {
-    const t = this.targets;
-    const midX = (a: number, b: number) => (p[a].x + p[b].x) / 2;
-    const midY = (a: number, b: number) => (p[a].y + p[b].y) / 2;
-    const shX = midX(LM.leftShoulder, LM.rightShoulder);
-    const shY = midY(LM.leftShoulder, LM.rightShoulder);
+  /** Moves the body towards `target`, `dt` seconds after the previous call. */
+  update(target: Directions, dt: number) {
+    this.want(target);
+    const k = 1 - Math.exp(-dt / this.smoothing);
+    for (const b of BONES) turnTowards(this.dirs[b], this.wanted[b], k, MAX_ANGULAR_SPEED * dt);
+    this.placeJoints();
+  }
 
-    lean(t.spine, shX - midX(LM.leftHip, LM.rightHip), shY - midY(LM.leftHip, LM.rightHip), MAX_SPINE_LEAN);
-    lean(t.head, midX(LM.leftEar, LM.rightEar) - shX, midY(LM.leftEar, LM.rightEar) - shY, MAX_HEAD_LEAN);
-    tilt(t.hips, p[LM.rightHip], p[LM.leftHip], MAX_HIP_TILT);
-    tilt(t.shoulders, p[LM.rightShoulder], p[LM.leftShoulder], MAX_SHOULDER_TILT);
-
-    for (const name of LIMB_NAMES) {
-      const { from, to, depth } = LIMBS[name];
-      const x = p[to].x - p[from].x;
-      const y = p[to].y - p[from].y;
-      const z = Math.sqrt(Math.max(0, (this.lengths[name] * FLAT) ** 2 - x * x - y * y));
-      const d = t[name].set(x, y, depth * z);
-      if (d.lengthSq() < 1e-10) d.set(0, -1, 0);
-      d.normalize();
+  /** Copies the target, held to what legs can do. */
+  private want(dirs: Directions) {
+    const w = this.wanted;
+    for (const b of BONES) w[b].copy(dirs[b]);
+    bodyAxes(w.hips, _side, _front);
+    for (const [name, sign] of [['left', 1], ['right', -1]] as const) {
+      const thigh = w[`${name}Thigh`];
+      const shin = w[`${name}Shin`];
+      // the legs never cross: their capsules would pinch the fabric
+      keepAbove(thigh, _side, 0, sign);
+      keepAbove(shin, _side, -0.03, sign);
+      // a knee bends backwards only
+      _bone.copy(_front).addScaledVector(thigh, -_front.dot(thigh));
+      if (_bone.lengthSq() > 1e-4) keepAbove(shin, _bone.normalize(), 0, -1);
     }
-    // the legs never cross: their capsules would pinch the fabric
-    t.leftThigh.x = Math.max(0, t.leftThigh.x);
-    t.rightThigh.x = Math.min(0, t.rightThigh.x);
-    t.leftShin.x = Math.max(-0.03, t.leftShin.x);
-    t.rightShin.x = Math.min(0.03, t.rightShin.x);
-    for (const b of ['leftThigh', 'rightThigh', 'leftShin', 'rightShin'] as const) t[b].normalize();
   }
 
   private placeJoints() {
     const { joints: j, dirs: d } = this;
-    j.pelvis.set(this.sway, 0, 0);
+    j.pelvis.set(0, 0, 0);
     along(j.leftHip, j.pelvis, d.hips, BODY.hipHalfWidth);
     along(j.rightHip, j.pelvis, d.hips, -BODY.hipHalfWidth);
     along(j.leftKnee, j.leftHip, d.leftThigh, BODY.thigh);
@@ -150,8 +70,9 @@ export class PoseSolver {
     // stand on the lower foot
     const lift = BODY.ankleHeight - Math.min(j.leftAnkle.y, j.rightAnkle.y);
     for (const n of ['pelvis', 'leftHip', 'rightHip', 'leftKnee', 'rightKnee', 'leftAnkle', 'rightAnkle'] as const) j[n].y += lift;
+    bodyAxes(d.hips, _side, _front);
     for (const side of ['left', 'right'] as const) {
-      const toe = along(j[`${side}Toe`], j[`${side}Ankle`], FORWARD, BODY.foot);
+      const toe = along(j[`${side}Toe`], j[`${side}Ankle`], _front, BODY.foot);
       toe.y -= BODY.ankleHeight - RADIUS.foot;
     }
 
@@ -211,22 +132,23 @@ const _point = new Vector3();
 const _centre = new Vector3();
 const _axis = new Vector3();
 const _off = new Vector3();
+const _side = new Vector3();
+const _front = new Vector3();
 const _turnAxis = new Vector3();
 const _turn = new Quaternion();
 
-const clamp = (v: number, limit: number) => Math.min(limit, Math.max(-limit, v));
 const along = (out: Vector3, from: Vector3, dir: Vector3, length: number) => out.copy(from).addScaledVector(dir, length);
 
-/** `out`: up, leaning sideways like (x, y), at most `max` radians. */
-function lean(out: Vector3, x: number, y: number, max: number) {
-  const a = clamp(Math.atan2(x, Math.max(y, 1e-6)), max);
-  out.set(Math.sin(a), Math.cos(a), 0);
+/** The body's level left (`side`) and front, from its hips' line. */
+function bodyAxes(hips: Vector3, side: Vector3, front: Vector3) {
+  side.set(hips.x, 0, hips.z).normalize();
+  front.crossVectors(side, UP);
 }
 
-/** `out`: from the body's right to its left, tilted like the line between the two points, at most `max` radians. */
-function tilt(out: Vector3, right: Point, left: Point, max: number) {
-  const a = clamp(Math.atan2(left.y - right.y, Math.max(left.x - right.x, 1e-6)), max);
-  out.set(Math.cos(a), Math.sin(a), 0);
+/** Turns the unit vector `v` so that its part along `sign * axis` is at least `min`. */
+function keepAbove(v: Vector3, axis: Vector3, min: number, sign: 1 | -1) {
+  const part = v.dot(axis) * sign;
+  if (part < min) v.addScaledVector(axis, (min - part) * sign).normalize();
 }
 
 /** Turns the unit vector `dir` the fraction `k` of the way to `target`, by at most `maxAngle`. */

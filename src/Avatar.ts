@@ -56,11 +56,12 @@ export class Avatar {
         b.copy(_centre).addScaledVector(_axis, half);
       });
     }
-    this.sync(true);
+    this.draw();
+    this.collide(true);
   }
 
-  /** Moves the capsules to the solver's joints; `teleport`: without sweeping the fabric along. */
-  sync(teleport = false) {
+  /** Moves the capsules that are drawn to the solver's joints. */
+  draw() {
     for (const p of this.parts) {
       p.ends(_a, _b);
       _dir.subVectors(_b, _a).normalize();
@@ -70,7 +71,13 @@ export class Avatar {
       _a.add(_b).multiplyScalar(0.5);
       p.mesh.position.copy(_a);
       p.mesh.quaternion.copy(p.rotation);
-      p.collider.setTransform([_a.x, _a.y, _a.z], [p.rotation.x, p.rotation.y, p.rotation.z, p.rotation.w], { teleport });
+    }
+  }
+
+  /** Moves the capsules the fabric feels to where they are drawn; `teleport`: without sweeping the fabric along. */
+  collide(teleport = false) {
+    for (const { collider, mesh: { position: p, quaternion: q } } of this.parts) {
+      collider.setTransform([p.x, p.y, p.z], [q.x, q.y, q.z, q.w], { teleport });
     }
   }
 }

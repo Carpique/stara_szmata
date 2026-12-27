@@ -14,9 +14,14 @@
       <button id="fullscreen" type="button" title="Full screen" aria-label="Full screen">⛶</button>
     </div>
     <div id="overlay">
-      <button id="start" type="button" disabled>Loading…</button>
-      <p id="message"></p>
+      <div id="choice" hidden>
+        <button id="start-recording" type="button">Recorded moves</button>
+        <button id="start-camera" type="button">Camera</button>
+      </div>
+      <p id="message">Loading…</p>
     </div>
+    <video id="camera" muted playsinline hidden></video>
+    <div id="notice" hidden>Step back until the camera sees you</div>
     <div id="paused" hidden>Paused</div>
     <div id="stats" hidden></div>
     <script type="module" src="/src/main.ts"></script>

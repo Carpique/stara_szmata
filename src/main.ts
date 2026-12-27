@@ -3,32 +3,40 @@ import {
   CanvasTexture, CircleGeometry, Color, DirectionalLight, HemisphereLight, Mesh, MeshBasicMaterial, PerspectiveCamera, Scene, SRGBColorSpace, WebGPURenderer,
 } from 'three/webgpu';
 import { Avatar } from './Avatar';
+import { CameraPose } from './camera/CameraPose';
 import { Fabric, FABRIC_MATERIALS, FIXED_DT, type FabricOptions } from './Fabric';
 import { BODY } from './pose/body';
-import { measureLimbs, measurePlacement, PoseSolver } from './pose/PoseSolver';
+import { GpuShare } from './GpuShare';
+import { ClipPose } from './pose/ClipPose';
+import { PoseSolver } from './pose/PoseSolver';
 import { PoseClip } from './pose/recording';
 
 const AVATAR_SCREEN_HEIGHT = 0.5; // of the window's height
 const GROUND_SCREEN_HEIGHT = 0.2; // up from the window's bottom
-const MAX_SUBSTEPS = 4; // per frame; beyond it the scene runs slower instead of piling up work
+const HINT = 'Space: pause · Enter: drop a new fabric';
+const MAX_SUBSTEPS = 3; // at a time
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
-const startButton = $<HTMLButtonElement>('start');
+const choiceButtons = [$<HTMLButtonElement>('start-recording'), $<HTMLButtonElement>('start-camera')];
+const CLIP_SMOOTHING = 0.06; // s
+const CAMERA_SMOOTHING = 0.015; // the poses are smoothed already, and lag shows
 
-const settings: FabricOptions & { speed: number; stats: boolean } = {
+const settings: FabricOptions & { speed: number; mirror: boolean; showCamera: boolean; stats: boolean } = {
   material: 'silk',
   color: '#c0304a',
-  width: 1.4,
-  length: 1.2,
+  width: 2.8,
+  length: 2.4,
   dropHeight: 2.35,
-  spacing: 0.03,
+  spacing: 0.05,
   speed: 1,
+  mirror: true,
+  showCamera: false,
   stats: false,
 };
 
 main().catch((e: unknown) => {
   console.error(e);
-  startButton.hidden = true;
+  $('choice').hidden = true;
   $('overlay').hidden = false;
   $('message').textContent = `Can't start: ${e instanceof Error ? e.message : String(e)}`;
 });
@@ -55,65 +63,114 @@ async function main() {
   resize();
   addEventListener('resize', resize);
 
-  const solver = new PoseSolver(measureLimbs(clip), measurePlacement(clip));
-  solver.update(clip.sample(0), 0);
+  const moves = new ClipPose(clip);
+  const solver = new PoseSolver(moves.at(0));
   const fabric = await Fabric.create(renderer, scene);
   const avatar = new Avatar(fabric.world, solver);
   scene.add(avatar.object);
 
-  let started = false;
+  let mode: 'recording' | 'camera' | null = null; // null: the choice is on the screen
+  let cam: CameraPose | null = null;
   let paused = false;
+  let dropPending = false; // the first fabric waits for the person to be seen
   let clipTime = 0;
   let owed = 0; // s of simulation still to run
   let last = performance.now();
+  const gpu = new GpuShare(fabric.world.device!.queue, FIXED_DT * 1000, MAX_SUBSTEPS);
+  const video = $<HTMLVideoElement>('camera');
 
   const setPaused = (value: boolean) => {
     paused = value;
     $('paused').hidden = !paused;
   };
   const drop = () => {
-    if (!started) return;
-    fabric.drop(settings);
+    if (!mode) return;
+    dropPending = false;
+    fabric.drop(settings, solver.joints.headHigh); // the head leans out over the hips, and is what the fabric lands on
     setPaused(false);
   };
-
-  createPanel(fabric, drop);
-  setUpKeys({ drop, togglePause: () => started && setPaused(!paused) });
-  startButton.addEventListener('click', () => {
-    started = true;
+  const begin = (chosen: 'recording' | 'camera') => {
+    mode = chosen;
+    solver.smoothing = chosen === 'camera' ? CAMERA_SMOOTHING : CLIP_SMOOTHING;
+    clipTime = 0;
     $('overlay').hidden = true;
-    startButton.blur();
-    drop();
+    (document.activeElement as HTMLElement | null)?.blur();
+    if (chosen === 'camera') dropPending = true;
+    else drop();
+  };
+  const showChoice = (message = HINT) => {
+    cam?.stop();
+    cam = null;
+    mode = null;
+    dropPending = false;
+    setPaused(false);
+    fabric.destroy();
+    $('message').textContent = message;
+    $('overlay').hidden = $('choice').hidden = false;
+    for (const b of choiceButtons) b.disabled = false;
+    choiceButtons[0].focus();
+  };
+
+  createPanel(fabric, { drop, showChoice });
+  setUpKeys({ drop, togglePause: () => mode && setPaused(!paused) });
+  choiceButtons[0].addEventListener('click', () => begin('recording'));
+  choiceButtons[1].addEventListener('click', async () => {
+    for (const b of choiceButtons) b.disabled = true;
+    $('message').textContent = 'Starting the camera…';
+    try {
+      cam = await CameraPose.start(video, () => showChoice('The camera stopped.'));
+      begin('camera');
+    } catch (e) {
+      console.error(e);
+      showChoice(e instanceof Error ? e.message : String(e));
+    }
   });
 
-  const showStats = createStats(fabric);
+  const showStats = createStats(fabric, () => cam);
   renderer.setAnimationLoop((now: number) => {
     const elapsed = Math.max(0, (now - last) / 1000);
     last = now;
-    if (started && !paused) {
+    if (mode && !paused) {
+      if (cam) {
+        // in every frame: the avatar keeps up with the player even when the fabric can't
+        cam.pose.mirror = settings.mirror;
+        solver.update(cam.pose.at(now / 1000), Math.min(0.1, elapsed));
+        avatar.draw();
+      }
       owed += elapsed;
       const due = Math.floor(owed / FIXED_DT);
-      const substeps = Math.min(due, MAX_SUBSTEPS);
-      owed = due > MAX_SUBSTEPS ? 0 : owed - substeps * FIXED_DT;
+      const substeps = gpu.allow(due, now);
       if (substeps > 0) {
-        const dt = substeps * FIXED_DT;
-        clipTime += dt * settings.speed;
-        solver.update(clip.sample(clipTime), dt);
-        avatar.sync();
+        // what can't be done now is dropped: the fabric slows down instead of piling up work
+        owed = due > substeps ? 0 : owed - substeps * FIXED_DT;
+        if (!cam) {
+          const dt = substeps * FIXED_DT;
+          clipTime += dt * settings.speed;
+          solver.update(moves.at(clipTime), dt);
+          avatar.draw();
+        }
+        avatar.collide();
+        if (dropPending && cam?.tracking) drop();
         fabric.step(substeps);
+        gpu.started(substeps);
       }
     }
+    $('notice').hidden = !cam || !mode || cam.tracking;
+    // the picture helps to find one's place; after that it is only in the way
+    video.hidden = !cam || !mode || (cam.tracking && !settings.showCamera);
+    video.classList.toggle('mirrored', settings.mirror);
     renderer.render(scene, camera);
     showStats(elapsed);
   });
-
-  startButton.textContent = 'Start';
-  startButton.disabled = false;
-  startButton.focus();
-  $('message').textContent = 'Space: pause · Enter: drop a new fabric';
+  showChoice();
 
   if (import.meta.env.DEV) {
-    Object.assign(window, { __fabrics: { fabric, solver, clip, camera, settings, get clipTime() { return clipTime; }, get paused() { return paused; } } });
+    Object.assign(window, {
+      __fabrics: {
+        fabric, solver, camera, settings, gpu,
+        get cam() { return cam; }, get mode() { return mode; }, get clipTime() { return clipTime; }, get paused() { return paused; },
+      },
+    });
   }
 }
 
@@ -154,17 +211,20 @@ function placeCamera(camera: PerspectiveCamera) {
   camera.position.set(0, visible * (0.5 - GROUND_SCREEN_HEIGHT), visible / 2 / Math.tan((camera.fov * Math.PI) / 360));
 }
 
-function createPanel(fabric: Fabric, drop: () => void) {
+function createPanel(fabric: Fabric, { drop, showChoice }: { drop: () => void; showChoice: () => void }) {
   const gui = new GUI({ container: $('settings'), title: 'Settings' });
   gui.add(settings, 'material', FABRIC_MATERIALS).name('Fabric').onChange(() => fabric.setMaterial(settings.material));
   gui.addColor(settings, 'color').name('Colour').onChange(() => fabric.setColor(settings.color));
-  gui.add(settings, 'width', 0.6, 2, 0.1).name('Width (m)').onFinishChange(drop);
-  gui.add(settings, 'length', 0.6, 2, 0.1).name('Length (m)').onFinishChange(drop);
-  gui.add(settings, 'spacing', { 'Coarse (4 cm)': 0.04, 'Medium (3 cm)': 0.03, 'Fine (2.2 cm)': 0.022 }).name('Detail').onChange(drop);
+  gui.add(settings, 'width', 0.6, 3.6, 0.1).name('Width (m)').onFinishChange(drop);
+  gui.add(settings, 'length', 0.6, 3.6, 0.1).name('Length (m)').onFinishChange(drop);
+  gui.add(settings, 'spacing', { 'Coarse (5 cm)': 0.05, 'Medium (4 cm)': 0.04, 'Fine (3 cm)': 0.03 }).name('Detail').onChange(drop);
   gui.add(settings, 'dropHeight', 2.2, 2.7, 0.05).name('Drop height (m)').onFinishChange(drop);
-  gui.add(settings, 'speed', 0, 1.5, 0.05).name('Motion speed');
+  gui.add(settings, 'speed', 0, 1.5, 0.05).name('Recording speed');
+  gui.add(settings, 'mirror').name('Mirror the camera');
+  gui.add(settings, 'showCamera').name('Show the camera');
   gui.add(settings, 'stats').name('Show stats').onChange((on: boolean) => { $('stats').hidden = !on; });
   gui.add({ drop }, 'drop').name('Drop new fabric (Enter)');
+  gui.add({ showChoice: () => showChoice() }, 'showChoice').name('Recorded moves / camera…');
   gui.close();
 
   const button = $<HTMLButtonElement>('fullscreen');
@@ -174,12 +234,12 @@ function createPanel(fabric: Fabric, drop: () => void) {
   });
 }
 
-/** Space and Enter belong to the scene wherever the focus is, except on the start button and in text fields. */
+/** Space and Enter belong to the scene wherever the focus is, except on the first screen's buttons and in text fields. */
 function setUpKeys(on: { drop: () => void; togglePause: () => void }) {
   const isOurs = (e: KeyboardEvent) => {
     if (e.code !== 'Space' && e.code !== 'Enter' && e.code !== 'NumpadEnter') return false;
     const target = e.target;
-    if (target === startButton) return false;
+    if (choiceButtons.includes(target as HTMLButtonElement)) return false;
     return !(target instanceof HTMLInputElement && target.type !== 'checkbox' && target.type !== 'range');
   };
   addEventListener('keydown', (e) => {
@@ -194,14 +254,18 @@ function setUpKeys(on: { drop: () => void; togglePause: () => void }) {
   addEventListener('keyup', (e) => { if (isOurs(e)) e.preventDefault(); }, true);
 }
 
-function createStats(fabric: Fabric) {
+function createStats(fabric: Fabric, cam: () => CameraPose | null) {
   let frames = 0;
   let time = 0;
   return (elapsed: number) => {
     frames++;
     time += elapsed;
     if (time < 0.5) return;
-    if (settings.stats) $('stats').textContent = `${Math.round(frames / time)} fps · ${fabric.vertexCount.toLocaleString('en')} points`;
+    if (settings.stats) {
+      const c = cam();
+      const pose = c ? ` · ${c.rate} poses/s, ${Math.round(c.inferenceMs)} ms each` : '';
+      $('stats').textContent = `${Math.round(frames / time)} fps · ${fabric.vertexCount.toLocaleString('en')} points${pose}`;
+    }
     frames = time = 0;
   };
 }

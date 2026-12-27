@@ -2,7 +2,8 @@ import { readFileSync } from 'node:fs';
 import { Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { ARM_CLEARANCE, BODY, RADIUS, TORSO } from '../src/pose/body';
-import { measureLimbs, measurePlacement, PoseSolver, type Joint } from '../src/pose/PoseSolver';
+import { ClipPose } from '../src/pose/ClipPose';
+import { PoseSolver, type Joint } from '../src/pose/PoseSolver';
 import { LM, PoseClip } from '../src/pose/recording';
 
 const clip = new PoseClip(JSON.parse(readFileSync('public/pose/control-tutorial.json', 'utf8')));
@@ -10,9 +11,10 @@ const DT = 1 / 60;
 
 /** Plays the whole recording and over its seam, calling `check` after each frame. */
 function play(check: (solver: PoseSolver, time: number) => void) {
-  const solver = new PoseSolver(measureLimbs(clip), measurePlacement(clip));
+  const moves = new ClipPose(clip);
+  const solver = new PoseSolver(moves.at(0));
   for (let t = 0; t < clip.duration + 3; t += DT) {
-    solver.update(clip.sample(t), DT);
+    solver.update(moves.at(t), DT);
     check(solver, t);
   }
 }
