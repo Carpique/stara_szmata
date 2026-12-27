@@ -1,0 +1,26 @@
+{
+  "name": "fabrics",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "lil-gui": "0.20.0",
+    "nedo-web-sim": "0.7.0",
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/three": "0.187.0",
+    "@webgpu/types": "0.1.74",
+    "playwright-core": "1.65.1",
+    "typescript": "7.0.2",
+    "vite": "8.4.0",
+    "vitest": "4.1.12"
+  }
+}
