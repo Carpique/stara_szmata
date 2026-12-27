@@ -113,6 +113,10 @@ async function main() {
 
   createPanel(fabric, { drop, showChoice });
   setUpKeys({ drop, togglePause: () => mode && setPaused(!paused) });
+  // another app or window, or another tab; it stays paused until Space is pressed
+  const pauseWhenAway = () => { if (mode) setPaused(true); };
+  addEventListener('blur', pauseWhenAway);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) pauseWhenAway(); });
   choiceButtons[0].addEventListener('click', () => begin('recording'));
   choiceButtons[1].addEventListener('click', async () => {
     for (const b of choiceButtons) b.disabled = true;

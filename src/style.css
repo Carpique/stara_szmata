@@ -17,5 +17,8 @@ html, body { margin: 0; height: 100%; background: #000; color: #ddd; font: 14px 
 #camera { position: fixed; left: 12px; bottom: 36px; width: 200px; border-radius: 4px; opacity: 0.8; }
 #camera.mirrored { transform: scaleX(-1); }
 #notice { position: fixed; top: 44px; left: 50%; transform: translateX(-50%); color: #ddd; }
-#paused { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); color: #999; }
+#paused {
+  position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none;
+  color: #fff; font-size: clamp(64px, 14vw, 220px); font-weight: 700; text-shadow: 0 0 24px #000, 0 0 6px #000;
+}
 #stats { position: fixed; left: 12px; bottom: 12px; color: #888; font-variant-numeric: tabular-nums; }
