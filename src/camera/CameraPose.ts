@@ -20,9 +20,11 @@ export class CameraPose {
   private waiting: number | null = null;
   private frameTime = 0;
   private stopped = false;
+  /** counts the pauses and resumptions: a camera that starts after the next one isn't wanted any more */
+  private changes = 0;
   private results: number[] = [];
 
-  private constructor(private readonly video: HTMLVideoElement, private readonly stream: MediaStream, private readonly worker: Worker) {
+  private constructor(private readonly video: HTMLVideoElement, private readonly worker: Worker, private readonly onEnded: () => void) {
     worker.onmessage = ({ data }: MessageEvent<FromWorker>) => {
       this.busy = false;
       if (data.type !== 'result' || this.stopped) return;
@@ -36,26 +38,42 @@ export class CameraPose {
 
   /** Asks for the camera and loads MediaPipe. `onEnded`: the camera went away by itself. */
   static async start(video: HTMLVideoElement, onEnded: () => void): Promise<CameraPose> {
-    if (!navigator.mediaDevices?.getUserMedia) throw new Error('The camera only works on localhost or https.');
-    const stream = await navigator.mediaDevices
-      .getUserMedia({ audio: false, video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' } })
-      .catch((e: unknown) => { throw new Error(explain(e)); });
+    const stream = await openCamera(onEnded);
     const worker = new Worker(new URL('./pose.worker.ts', import.meta.url), { type: 'module' });
     try {
-      video.srcObject = stream;
-      await Promise.all([video.play(), loadModel(worker)]);
+      await Promise.all([show(video, stream), loadModel(worker)]);
     } catch (e) {
-      release(video, stream, worker);
+      worker.terminate();
+      closeCamera(video);
       throw e;
     }
-    for (const track of stream.getVideoTracks()) track.addEventListener('ended', onEnded);
-    return new CameraPose(video, stream, worker);
+    return new CameraPose(video, worker, onEnded);
   }
 
   stop() {
     this.stopped = true;
     this.tracking = false;
-    release(this.video, this.stream, this.worker);
+    this.changes++;
+    this.worker.terminate();
+    closeCamera(this.video);
+  }
+
+  /**
+   * Paused, the camera is off, and MediaPipe, which stays loaded, has nothing to do.
+   * Rejects if the camera doesn't come back.
+   */
+  async setPaused(paused: boolean) {
+    const change = ++this.changes;
+    this.waiting = null;
+    closeCamera(this.video);
+    if (paused) return;
+    try {
+      const stream = await openCamera(this.onEnded);
+      if (change === this.changes) await show(this.video, stream);
+      else stopTracks(stream); // paused again while the camera was starting
+    } catch (e) {
+      if (change === this.changes) throw e;
+    }
   }
 
   /** Takes one result, for a frame the camera took at `time` (s), known since `now`. */
@@ -110,10 +128,28 @@ function loadModel(worker: Worker) {
   });
 }
 
-function release(video: HTMLVideoElement, stream: MediaStream, worker: Worker) {
-  worker.terminate();
-  stream.getTracks().forEach((t) => t.stop());
+/** `onEnded`: the camera went away by itself. */
+async function openCamera(onEnded: () => void) {
+  if (!navigator.mediaDevices?.getUserMedia) throw new Error('The camera only works on localhost or https.');
+  const stream = await navigator.mediaDevices
+    .getUserMedia({ audio: false, video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' } })
+    .catch((e: unknown) => { throw new Error(explain(e)); });
+  for (const track of stream.getVideoTracks()) track.addEventListener('ended', onEnded);
+  return stream;
+}
+
+function show(video: HTMLVideoElement, stream: MediaStream) {
+  video.srcObject = stream;
+  return video.play();
+}
+
+function closeCamera(video: HTMLVideoElement) {
+  if (video.srcObject) stopTracks(video.srcObject as MediaStream);
   video.srcObject = null;
+}
+
+function stopTracks(stream: MediaStream) {
+  for (const track of stream.getTracks()) track.stop();
 }
 
 /** When the camera took the frame (ms), where the browser says so: frames reach the page less evenly than they are taken. */

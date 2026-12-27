@@ -54,7 +54,9 @@ async function main() {
   const scene = createScene();
   const camera = new PerspectiveCamera(30, 1, 0.1, 50);
   placeCamera(camera);
+  let redraw = false; // paused, the scene is only drawn when something about it changes
   const resize = () => {
+    redraw = true;
     renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     renderer.setSize(innerWidth, innerHeight, false);
     camera.aspect = innerWidth / innerHeight;
@@ -80,7 +82,13 @@ async function main() {
   const video = $<HTMLVideoElement>('camera');
 
   const setPaused = (value: boolean) => {
+    if (value === paused) return;
     paused = value;
+    redraw = true;
+    cam?.setPaused(paused).catch((e: unknown) => {
+      console.error(e);
+      showChoice(e instanceof Error ? e.message : String(e));
+    });
     $('paused').hidden = !paused;
   };
   const drop = () => {
@@ -111,7 +119,7 @@ async function main() {
     choiceButtons[0].focus();
   };
 
-  createPanel(fabric, { drop, showChoice });
+  createPanel(fabric, { drop, showChoice, changed: () => { redraw = true; } });
   setUpKeys({ drop, togglePause: () => mode && setPaused(!paused) });
   // another app or window, or another tab; it stays paused until Space is pressed
   const pauseWhenAway = () => { if (mode) setPaused(true); };
@@ -134,6 +142,8 @@ async function main() {
   renderer.setAnimationLoop((now: number) => {
     const elapsed = Math.max(0, (now - last) / 1000);
     last = now;
+    if (paused && !redraw) return;
+    redraw = false;
     if (mode && !paused) {
       if (cam) {
         // in every frame: the avatar keeps up with the player even when the fabric can't
@@ -161,7 +171,7 @@ async function main() {
     }
     $('notice').hidden = !cam || !mode || cam.tracking;
     // the picture helps to find one's place; after that it is only in the way
-    video.hidden = !cam || !mode || (cam.tracking && !settings.showCamera);
+    video.hidden = !cam || !mode || paused || (cam.tracking && !settings.showCamera);
     video.classList.toggle('mirrored', settings.mirror);
     renderer.render(scene, camera);
     showStats(elapsed);
@@ -215,8 +225,9 @@ function placeCamera(camera: PerspectiveCamera) {
   camera.position.set(0, visible * (0.5 - GROUND_SCREEN_HEIGHT), visible / 2 / Math.tan((camera.fov * Math.PI) / 360));
 }
 
-function createPanel(fabric: Fabric, { drop, showChoice }: { drop: () => void; showChoice: () => void }) {
+function createPanel(fabric: Fabric, { drop, showChoice, changed }: { drop: () => void; showChoice: () => void; changed: () => void }) {
   const gui = new GUI({ container: $('settings'), title: 'Settings' });
+  gui.onChange(changed);
   gui.add(settings, 'material', FABRIC_MATERIALS).name('Fabric').onChange(() => fabric.setMaterial(settings.material));
   gui.addColor(settings, 'color').name('Colour').onChange(() => fabric.setColor(settings.color));
   gui.add(settings, 'width', 0.6, 3.6, 0.1).name('Width (m)').onFinishChange(drop);
