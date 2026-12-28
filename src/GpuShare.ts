@@ -14,6 +14,8 @@ export class GpuShare {
   /** the share of the time it simulates that the fabric takes the GPU, lately */
   load = 0;
   heavy = false;
+  /** called when the GPU is done with a batch */
+  onDone?: (substeps: number, ms: number) => void;
   /** substeps per turn when heavy */
   private turn = 2;
   private running = false;
@@ -37,6 +39,7 @@ export class GpuShare {
     void this.queue.onSubmittedWorkDone().then(() => {
       this.running = false;
       const ms = performance.now() - start;
+      this.onDone?.(substeps, ms);
       this.load += (ms / (substeps * this.substepMs) - this.load) * 0.1;
       this.heavy = this.load > (this.heavy ? HEAVY_UNTIL : HEAVY_FROM);
       if (ms > TURN[1]) this.turn = Math.max(1, Math.min(this.turn, substeps) - 1);

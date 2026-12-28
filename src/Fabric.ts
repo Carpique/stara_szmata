@@ -5,10 +5,10 @@ import { DoubleSide, Mesh, MeshStandardMaterial, type Scene, type WebGPURenderer
 /** On an M4 the default fabric needs the GPU for 23 ms per 33 ms at this step; at 1/120 s it needs 34. */
 export const FIXED_DT = 1 / 90;
 /**
- * The furthest (m) any part of the body may move in one step: beyond that, thin ones like the hands jump through the
- * fabric and stay stuck in it. 22 mm held in fast arm swings, 30 mm didn't; stiffer fabric or contacts made no difference.
+ * How much every fabric resists stretching (N/m): 25 times the library's silk, about the most its guide uses for clothes.
+ * More made little difference. Sudden moves still go through the fabric: they jump over it between two steps.
  */
-export const MAX_MOVE = 0.02;
+const STRENGTH = { triKe: 200, triKa: 400 };
 
 export type FabricMaterial = keyof typeof ClothPresets;
 export const FABRIC_MATERIALS = Object.keys(ClothPresets) as FabricMaterial[];
@@ -100,6 +100,13 @@ export class Fabric {
     this.group.stepAndSync(substeps);
   }
 
+  /** How much there is to simulate, for the log. */
+  async state() {
+    const { simTime } = this.world;
+    const { activeVtPairs, activeEePairs, vtOverflow, eeOverflow, nanDetected } = await this.world.readDiagnostics();
+    return { simTime, points: this.vertexCount, activeVtPairs, activeEePairs, vtOverflow, eeOverflow, nanDetected };
+  }
+
   readPositions() {
     return this.body ? this.body.readPositions() : Promise.resolve(new Float32Array());
   }
@@ -115,4 +122,4 @@ export class Fabric {
   }
 }
 
-const physics = (m: FabricMaterial) => ({ ...ClothPresets[m], strainDamping: 0.0015 });
+const physics = (m: FabricMaterial) => ({ ...ClothPresets[m], ...STRENGTH, strainDamping: 0.0015 });

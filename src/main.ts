@@ -4,10 +4,11 @@ import {
 } from 'three/webgpu';
 import { Avatar } from './Avatar';
 import { CameraPose } from './camera/CameraPose';
-import { Fabric, FABRIC_MATERIALS, FIXED_DT, MAX_MOVE, type FabricOptions } from './Fabric';
+import { Fabric, FABRIC_MATERIALS, FIXED_DT, type FabricOptions } from './Fabric';
 import { BODY } from './pose/body';
 import { GpuShare } from './GpuShare';
 import { ClipPose } from './pose/ClipPose';
+import { SessionLog } from './SessionLog';
 import { PoseSolver } from './pose/PoseSolver';
 import { PoseClip } from './pose/recording';
 
@@ -27,10 +28,10 @@ const settings: FabricOptions & { speed: number; mirror: boolean; showCamera: bo
   width: 2.8,
   length: 2.4,
   dropHeight: 2.35,
-  spacing: 0.05,
+  spacing: 0.08,
   speed: 1,
   mirror: true,
-  showCamera: false,
+  showCamera: true,
   stats: false,
 };
 
@@ -79,12 +80,16 @@ async function main() {
   let owed = 0; // s of simulation still to run
   let last = performance.now();
   const gpu = new GpuShare(fabric.world.device!.queue, FIXED_DT * 1000, MAX_SUBSTEPS);
+  const log = new SessionLog();
+  gpu.onDone = (substeps, ms) => log.batch(substeps, ms);
+  setInterval(() => { if (log.active && !paused) fabric.state().then((s) => log.second(s), console.warn); }, 1000);
   const video = $<HTMLVideoElement>('camera');
 
   const setPaused = (value: boolean) => {
     if (value === paused) return;
     paused = value;
     redraw = true;
+    log.event(paused ? 'pause' : 'continue');
     cam?.setPaused(paused).catch((e: unknown) => {
       console.error(e);
       showChoice(e instanceof Error ? e.message : String(e));
@@ -94,6 +99,7 @@ async function main() {
   const drop = () => {
     if (!mode) return;
     dropPending = false;
+    log.event(`drop ${JSON.stringify(settings)}`);
     fabric.drop(settings, solver.joints.headHigh); // the head leans out over the hips, and is what the fabric lands on
     setPaused(false);
   };
@@ -119,7 +125,12 @@ async function main() {
     choiceButtons[0].focus();
   };
 
-  createPanel(fabric, { drop, showChoice, changed: () => { redraw = true; } });
+  createPanel(fabric, { drop, showChoice, changed: () => { redraw = true; } }, {
+    start: () => log.begin({
+      mode, settings: { ...settings }, canvas: [renderer.domElement.width, renderer.domElement.height], pixelRatio: devicePixelRatio, fixedDt: FIXED_DT, browser: navigator.userAgent,
+    }),
+    save: () => log.save(),
+  });
   setUpKeys({ drop, togglePause: () => mode && setPaused(!paused) });
   // another app or window, or another tab; it stays paused until Space is pressed
   const pauseWhenAway = () => { if (mode) setPaused(true); };
@@ -145,10 +156,12 @@ async function main() {
     if (paused && !redraw) return;
     redraw = false;
     if (mode && !paused) {
+      let target = moves.at(clipTime);
       if (cam) {
         // in every frame: the avatar keeps up with the player even when the fabric can't
         cam.pose.mirror = settings.mirror;
-        solver.update(cam.pose.at(now / 1000), Math.min(0.1, elapsed));
+        target = cam.pose.at(now / 1000);
+        solver.update(target, Math.min(0.1, elapsed));
       }
       owed += elapsed;
       const due = Math.floor(owed / FIXED_DT);
@@ -159,15 +172,14 @@ async function main() {
         if (!cam) {
           const dt = substeps * FIXED_DT;
           clipTime += dt * settings.speed;
-          solver.update(moves.at(clipTime), dt);
+          target = moves.at(clipTime);
+          solver.update(target, dt);
         }
       }
-      // ...but no faster than the fabric can follow in the steps it gets, or the hands would go through it
-      solver.hold(MAX_MOVE * Math.min(due, gpu.most));
+      if (log.active) log.frame([due, substeps, gpu.most, gpu.load, cam?.inferenceMs ?? 0, cam?.rate ?? 0, Number(cam?.tracking ?? false)], target);
       avatar.draw();
       if (substeps > 0) {
         avatar.collide();
-        solver.mark();
         if (dropPending && cam?.tracking) drop();
         fabric.step(substeps);
         gpu.started(substeps);
@@ -229,14 +241,18 @@ function placeCamera(camera: PerspectiveCamera) {
   camera.position.set(0, visible * (0.5 - GROUND_SCREEN_HEIGHT), visible / 2 / Math.tan((camera.fov * Math.PI) / 360));
 }
 
-function createPanel(fabric: Fabric, { drop, showChoice, changed }: { drop: () => void; showChoice: () => void; changed: () => void }) {
+function createPanel(fabric: Fabric, { drop, showChoice, changed }: { drop: () => void; showChoice: () => void; changed: () => void }, log: { start: () => void; save: () => void }) {
   const gui = new GUI({ container: $('settings'), title: 'Settings' });
   gui.onChange(changed);
   gui.add(settings, 'material', FABRIC_MATERIALS).name('Fabric').onChange(() => fabric.setMaterial(settings.material));
   gui.addColor(settings, 'color').name('Colour').onChange(() => fabric.setColor(settings.color));
   gui.add(settings, 'width', 0.6, 3.6, 0.1).name('Width (m)').onFinishChange(drop);
   gui.add(settings, 'length', 0.6, 3.6, 0.1).name('Length (m)').onFinishChange(drop);
-  gui.add(settings, 'spacing', { 'Coarse (5 cm)': 0.05, 'Medium (4 cm)': 0.04, 'Fine (3 cm)': 0.03 }).name('Detail').onChange(drop);
+  const detail = {
+    get cm() { return Math.round(settings.spacing * 100); },
+    set cm(value) { settings.spacing = value / 100; },
+  };
+  gui.add(detail, 'cm', 3, 15, 1).name('Detail (cm, less is finer)').onFinishChange(drop);
   gui.add(settings, 'dropHeight', 2.2, 2.7, 0.05).name('Drop height (m)').onFinishChange(drop);
   gui.add(settings, 'speed', 0, 1.5, 0.05).name('Recording speed');
   gui.add(settings, 'mirror').name('Mirror the camera');
@@ -244,6 +260,13 @@ function createPanel(fabric: Fabric, { drop, showChoice, changed }: { drop: () =
   gui.add(settings, 'stats').name('Show stats').onChange((on: boolean) => { $('stats').hidden = !on; });
   gui.add({ drop }, 'drop').name('Drop new fabric (Enter)');
   gui.add({ showChoice: () => showChoice() }, 'showChoice').name('Recorded moves / camera…');
+  const logButton = gui.add({ log: () => {
+    logging = !logging;
+    logButton.name(logging ? '● Stop and save the log' : 'Record a log');
+    if (logging) log.start();
+    else log.save();
+  } }, 'log').name('Record a log');
+  let logging = false;
   gui.close();
 
   const button = $<HTMLButtonElement>('fullscreen');
