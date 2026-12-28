@@ -21,6 +21,11 @@ export interface SurfacePoint {
 
 const SAMPLE_DISTANCE = 0.015; // m
 const BALL = { most: 20, radius: 0.25, tolerance: 0.01, sink: 0.004, enough: 0.995 };
+/**
+ * The fabric falls on the head, so nothing of it may stick out, such as eyes: its balls may bulge out more, which lets them
+ * be large in spite of the creases, and are enlarged by `extra`.
+ */
+const HEAD_BALLS = { most: 30, sink: 0.02, extra: 0.006 };
 const MOST_LIMB_BALLS = 3; // to fill what a limb's capsules leave out
 const SLICE_HEIGHT = 0.1; // m, of the torso
 const FLAT = 1.3; // wider than this many times its thickness, a limb gets two capsules side by side
@@ -175,7 +180,7 @@ export function fitCapsules(model: VrmModel, surface = sampleSurface(model)): { 
   const headRadius = Math.min(hx.half, hy.half, hz.half);
   const headHalf = hx.half - headRadius;
 
-  capsules.push(...fitBalls(headPoints).map((c) => ({ ...c, bone: 'head' as const })));
+  capsules.push(...fitBalls(headPoints, headPoints, HEAD_BALLS.most, HEAD_BALLS.sink).map((c) => ({ ...c, radius: c.radius + HEAD_BALLS.extra, bone: 'head' as const })));
   capsules.push(...fitBalls(torsoPoints).map((c) => ({ ...c, bone: c.bone === 'neck' || c.bone.endsWith('Shoulder') ? top : c.bone })));
 
   const between = (a: VRMHumanBoneName, b: VRMHumanBoneName) => joint(a).distanceTo(joint(b));
@@ -198,9 +203,9 @@ export function fitCapsules(model: VrmModel, surface = sampleSurface(model)): { 
 
 /**
  * Balls that fill a round part. Each point of the surface has a largest ball that touches it from inside and goes through
- * the surface nowhere else (by more than `sink`); of those, the ones that cover the most of the surface are taken.
+ * the surface nowhere else (by more than `sink`, m); of those, the ones that cover the most of the surface are taken.
  */
-function fitBalls(points: SurfacePoint[], toCover = points, max = BALL.most): FittedCapsule[] {
+function fitBalls(points: SurfacePoint[], toCover = points, max = BALL.most, sink = BALL.sink): FittedCapsule[] {
   const centre = new Vector3();
   const off = new Vector3();
   const candidates = toCover.filter((_, i) => i % Math.ceil(toCover.length / 600) === 0).map(({ position: p, normal: n }) => {
@@ -208,8 +213,8 @@ function fitBalls(points: SurfacePoint[], toCover = points, max = BALL.most): Fi
     for (const { position: q } of points) {
       // |q - (p - n r)| >= r - sink, solved for r
       off.subVectors(q, p);
-      const inwards = -off.dot(n) - BALL.sink;
-      if (inwards > 0) radius = Math.min(radius, (off.lengthSq() - BALL.sink ** 2) / (2 * inwards));
+      const inwards = -off.dot(n) - sink;
+      if (inwards > 0) radius = Math.min(radius, (off.lengthSq() - sink ** 2) / (2 * inwards));
     }
     centre.copy(p).addScaledVector(n, -radius);
     const covers = toCover.flatMap(({ position }, i) => (position.distanceTo(centre) - radius < BALL.tolerance ? [i] : []));

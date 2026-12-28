@@ -46,6 +46,11 @@ describe.each(readdirSync(DIR).filter((f) => f.endsWith('.vrm')))('%s', (file) =
     expect(fit.capsules.length).toBeLessThan(126); // what the simulation can sort out quickly
   });
 
+  it('has no part of its head sticking out far enough to go through the fabric', () => {
+    const head = surface.filter((p) => p.bone === 'head').map((p) => gap(p.position, fit.capsules));
+    expect(Math.max(...head)).toBeLessThan(0.009); // the simulation's bodyContactRadius
+  });
+
   it('follows the solver through the whole recording', () => {
     const moves = new ClipPose(clip);
     const avatar = new VrmAvatar(model, moves.at(0));
