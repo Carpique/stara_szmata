@@ -23,6 +23,8 @@ const LIMB_PARTS: [Joint, Joint, number][] = [
 interface Part {
   mesh: Mesh;
   collider: Collider;
+  length: number;
+  radius: number;
   ends: (a: Vector3, b: Vector3) => void;
   /** the part's direction, and the rotation that takes +Y there */
   dir: Vector3;
@@ -43,10 +45,9 @@ export class Avatar {
       const mesh = new Mesh(new CapsuleGeometry(radius, length, 8, 24), material);
       mesh.castShadow = mesh.receiveShadow = true;
       this.object.add(mesh);
-      // created upright, so that its rotation is simply +Y -> the part's direction, as for the mesh
-      const collider = world.addCollider({ type: 'capsule', a: [0, -length / 2, 0], b: [0, length / 2, 0], radius, friction: 0.5 });
+      const collider = addCapsule(world, length, radius);
       const dir = _b.clone().sub(_a).normalize();
-      this.parts.push({ mesh, collider, ends, dir, rotation: new Quaternion().setFromUnitVectors(Y, dir) });
+      this.parts.push({ mesh, collider, length, radius, ends, dir, rotation: new Quaternion().setFromUnitVectors(Y, dir) });
     };
     for (const [from, to, radius] of LIMB_PARTS) add(radius, (a, b) => { a.copy(joints[from]); b.copy(joints[to]); });
     for (const { at, half, radius } of TORSO) {
@@ -57,6 +58,12 @@ export class Avatar {
       });
     }
     this.draw();
+    this.collide(true);
+  }
+
+  /** Makes the fabric of another simulation feel the body; the one before has to be disposed. */
+  moveTo(world: World) {
+    for (const p of this.parts) p.collider = addCapsule(world, p.length, p.radius);
     this.collide(true);
   }
 
@@ -81,6 +88,10 @@ export class Avatar {
     }
   }
 }
+
+/** Upright, so that its rotation is simply +Y -> the part's direction, as for the mesh. */
+const addCapsule = (world: World, length: number, radius: number) =>
+  world.addCollider({ type: 'capsule', a: [0, -length / 2, 0], b: [0, length / 2, 0], radius, friction: 0.5 });
 
 const _a = new Vector3();
 const _b = new Vector3();

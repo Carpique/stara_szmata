@@ -19,8 +19,22 @@ export class GpuShare {
   /** substeps per turn when heavy */
   private turn = 2;
   private running = false;
+  private substepMs = 0;
+  private maxSubsteps = 1;
+  /** counts the calls of `setStep`: batches from before the last one say nothing about the load now */
+  private era = 0;
 
-  constructor(private readonly queue: GPUQueue, private readonly substepMs: number, private readonly maxSubsteps: number) {}
+  constructor(private readonly queue: GPUQueue) {}
+
+  /** How long a substep is, and how many to run at a time at most. Forgets the load so far. */
+  setStep(substepMs: number, maxSubsteps: number) {
+    this.substepMs = substepMs;
+    this.maxSubsteps = maxSubsteps;
+    this.era++;
+    this.load = 0;
+    this.heavy = false;
+    this.turn = Math.min(2, maxSubsteps);
+  }
 
   /** The most substeps to run at a time. */
   get most() {
@@ -35,9 +49,11 @@ export class GpuShare {
   /** To be called right after handing `substeps` of work to the GPU. */
   started(substeps: number) {
     const start = performance.now();
+    const era = this.era;
     this.running = true;
     void this.queue.onSubmittedWorkDone().then(() => {
       this.running = false;
+      if (era !== this.era) return;
       const ms = performance.now() - start;
       this.onDone?.(substeps, ms);
       this.load += (ms / (substeps * this.substepMs) - this.load) * 0.1;

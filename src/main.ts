@@ -4,7 +4,7 @@ import {
 } from 'three/webgpu';
 import { Avatar } from './Avatar';
 import { CameraPose } from './camera/CameraPose';
-import { Fabric, FABRIC_MATERIALS, FIXED_DT, type FabricOptions } from './Fabric';
+import { Fabric, FABRIC_MATERIALS, SEARCH_DISTANCE, SELF_COLLISION, STEP_RATES, type FabricOptions, type SimulationOptions } from './Fabric';
 import { BODY } from './pose/body';
 import { GpuShare } from './GpuShare';
 import { ClipPose } from './pose/ClipPose';
@@ -15,20 +15,23 @@ import { PoseClip } from './pose/recording';
 const AVATAR_SCREEN_HEIGHT = 0.5; // of the window's height
 const GROUND_SCREEN_HEIGHT = 0.2; // up from the window's bottom
 const HINT = 'Space: pause · Enter: drop a new fabric';
-const MAX_SUBSTEPS = 3; // at a time
+const MAX_BATCH = 1 / 30; // s of simulation to run at a time
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const choiceButtons = [$<HTMLButtonElement>('start-recording'), $<HTMLButtonElement>('start-camera')];
 const CLIP_SMOOTHING = 0.06; // s
 const CAMERA_SMOOTHING = 0.015; // the poses are smoothed already, and lag shows
 
-const settings: FabricOptions & { speed: number; mirror: boolean; showCamera: boolean; stats: boolean } = {
-  material: 'silk',
+const settings: FabricOptions & SimulationOptions & { speed: number; mirror: boolean; showCamera: boolean; stats: boolean } = {
+  material: 'denim',
   color: '#c0304a',
   width: 2.8,
   length: 2.4,
   dropHeight: 2.35,
-  spacing: 0.08,
+  spacing: 0.05,
+  selfCollision: 'off',
+  searchDistance: SEARCH_DISTANCE.max,
+  stepRate: 120,
   speed: 1,
   mirror: true,
   showCamera: true,
@@ -68,7 +71,7 @@ async function main() {
 
   const moves = new ClipPose(clip);
   const solver = new PoseSolver(moves.at(0));
-  const fabric = await Fabric.create(renderer, scene);
+  const fabric = await Fabric.create(renderer, scene, settings);
   const avatar = new Avatar(fabric.world, solver);
   scene.add(avatar.object);
 
@@ -79,9 +82,16 @@ async function main() {
   let clipTime = 0;
   let owed = 0; // s of simulation still to run
   let last = performance.now();
-  const gpu = new GpuShare(fabric.world.device!.queue, FIXED_DT * 1000, MAX_SUBSTEPS);
+  const gpu = new GpuShare(fabric.world.device!.queue);
+  const setUpShare = () => gpu.setStep(fabric.dt * 1000, Math.max(1, Math.round(MAX_BATCH / fabric.dt)));
+  setUpShare();
   const log = new SessionLog();
-  gpu.onDone = (substeps, ms) => log.batch(substeps, ms);
+  const done = { substeps: 0, ms: 0 }; // by the GPU since the stats were last shown
+  gpu.onDone = (substeps, ms) => {
+    log.batch(substeps, ms);
+    done.substeps += substeps;
+    done.ms += ms;
+  };
   setInterval(() => { if (log.active && !paused) fabric.state().then((s) => log.second(s), console.warn); }, 1000);
   const video = $<HTMLVideoElement>('camera');
 
@@ -102,6 +112,18 @@ async function main() {
     log.event(`drop ${JSON.stringify(settings)}`);
     fabric.drop(settings, solver.joints.headHigh); // the head leans out over the hips, and is what the fabric lands on
     setPaused(false);
+  };
+  const restart = async () => {
+    try {
+      if (!(await fabric.restart(settings))) return;
+      avatar.moveTo(fabric.world);
+      setUpShare();
+      owed = 0;
+      if (!dropPending) drop();
+    } catch (e) {
+      console.error(e);
+      showChoice(e instanceof Error ? e.message : String(e));
+    }
   };
   const begin = (chosen: 'recording' | 'camera') => {
     mode = chosen;
@@ -125,9 +147,9 @@ async function main() {
     choiceButtons[0].focus();
   };
 
-  createPanel(fabric, { drop, showChoice, changed: () => { redraw = true; } }, {
+  createPanel(fabric, { drop, restart, showChoice, changed: () => { redraw = true; } }, {
     start: () => log.begin({
-      mode, settings: { ...settings }, canvas: [renderer.domElement.width, renderer.domElement.height], pixelRatio: devicePixelRatio, fixedDt: FIXED_DT, browser: navigator.userAgent,
+      mode, settings: { ...settings }, canvas: [renderer.domElement.width, renderer.domElement.height], pixelRatio: devicePixelRatio, fixedDt: fabric.dt, browser: navigator.userAgent,
     }),
     save: () => log.save(),
   });
@@ -149,7 +171,7 @@ async function main() {
     }
   });
 
-  const showStats = createStats(fabric, () => cam);
+  const showStats = createStats(fabric, () => cam, done);
   renderer.setAnimationLoop((now: number) => {
     const elapsed = Math.max(0, (now - last) / 1000);
     last = now;
@@ -164,13 +186,13 @@ async function main() {
         solver.update(target, Math.min(0.1, elapsed));
       }
       owed += elapsed;
-      const due = Math.floor(owed / FIXED_DT);
+      const due = Math.floor(owed / fabric.dt);
       const substeps = gpu.allow(due);
       if (substeps > 0) {
         // what can't be done now is dropped: the fabric slows down instead of piling up work
-        owed = due > substeps ? 0 : owed - substeps * FIXED_DT;
+        owed = due > substeps ? 0 : owed - substeps * fabric.dt;
         if (!cam) {
-          const dt = substeps * FIXED_DT;
+          const dt = substeps * fabric.dt;
           clipTime += dt * settings.speed;
           target = moves.at(clipTime);
           solver.update(target, dt);
@@ -241,7 +263,7 @@ function placeCamera(camera: PerspectiveCamera) {
   camera.position.set(0, visible * (0.5 - GROUND_SCREEN_HEIGHT), visible / 2 / Math.tan((camera.fov * Math.PI) / 360));
 }
 
-function createPanel(fabric: Fabric, { drop, showChoice, changed }: { drop: () => void; showChoice: () => void; changed: () => void }, log: { start: () => void; save: () => void }) {
+function createPanel(fabric: Fabric, { drop, restart, showChoice, changed }: { drop: () => void; restart: () => void; showChoice: () => void; changed: () => void }, log: { start: () => void; save: () => void }) {
   const gui = new GUI({ container: $('settings'), title: 'Settings' });
   gui.onChange(changed);
   gui.add(settings, 'material', FABRIC_MATERIALS).name('Fabric').onChange(() => fabric.setMaterial(settings.material));
@@ -253,6 +275,13 @@ function createPanel(fabric: Fabric, { drop, showChoice, changed }: { drop: () =
     set cm(value) { settings.spacing = value / 100; },
   };
   gui.add(detail, 'cm', 3, 15, 1).name('Detail (cm, less is finer)').onFinishChange(drop);
+  gui.add(settings, 'selfCollision', [...SELF_COLLISION]).name('Self-collision').onChange(restart);
+  const search = {
+    get mm() { return Math.round(settings.searchDistance * 10000) / 10; },
+    set mm(value) { settings.searchDistance = value / 1000; },
+  };
+  gui.add(search, 'mm', SEARCH_DISTANCE.min * 1000, SEARCH_DISTANCE.max * 1000, 0.5).name('Collision distance (mm)').onFinishChange(restart);
+  gui.add(settings, 'stepRate', STEP_RATES).name('Steps per second').onChange(restart);
   gui.add(settings, 'dropHeight', 2.2, 2.7, 0.05).name('Drop height (m)').onFinishChange(drop);
   gui.add(settings, 'speed', 0, 1.5, 0.05).name('Recording speed');
   gui.add(settings, 'mirror').name('Mirror the camera');
@@ -296,7 +325,7 @@ function setUpKeys(on: { drop: () => void; togglePause: () => void }) {
   addEventListener('keyup', (e) => { if (isOurs(e)) e.preventDefault(); }, true);
 }
 
-function createStats(fabric: Fabric, cam: () => CameraPose | null) {
+function createStats(fabric: Fabric, cam: () => CameraPose | null, done: { substeps: number; ms: number }) {
   let frames = 0;
   let time = 0;
   return (elapsed: number) => {
@@ -306,8 +335,11 @@ function createStats(fabric: Fabric, cam: () => CameraPose | null) {
     if (settings.stats) {
       const c = cam();
       const pose = c ? ` · ${c.rate} poses/s, ${Math.round(c.inferenceMs)} ms each` : '';
-      $('stats').textContent = `${Math.round(frames / time)} fps · ${fabric.vertexCount.toLocaleString('en')} points${pose}`;
+      // how fast time passes for the fabric: below 100% it can't keep up
+      const steps = done.substeps ? ` · ${(done.ms / done.substeps).toFixed(1)} ms per step, ${Math.round((done.substeps * fabric.dt * 100) / time)}% speed` : '';
+      $('stats').textContent = `${Math.round(frames / time)} fps · ${fabric.vertexCount.toLocaleString('en')} points${steps}${pose}`;
     }
+    done.substeps = done.ms = 0;
     frames = time = 0;
   };
 }
