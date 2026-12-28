@@ -118,13 +118,13 @@ export class CameraPose {
 
 function loadModel(worker: Worker) {
   return new Promise<void>((resolve, reject) => {
-    const missing = 'MediaPipe didn\'t load. Has `npm run setup` been run?';
+    const missing = 'MediaPipe didn\'t load.';
     worker.onerror = (e) => reject(new Error(`${missing} (${e.message || 'worker error'})`));
     worker.onmessage = ({ data }: MessageEvent<FromWorker>) => {
       if (data.type === 'loaded') resolve();
       else if (data.type === 'failed') reject(new Error(`${missing} (${data.message})`));
     };
-    worker.postMessage({ type: 'load', files: new URL(`${import.meta.env.BASE_URL}mediapipe/`, location.href).href } satisfies ToWorker);
+    worker.postMessage({ type: 'load', files: new URL(`${import.meta.env.BASE_URL}mediapipe/wasm/`, location.href).href } satisfies ToWorker);
   });
 }
 

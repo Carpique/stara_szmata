@@ -23,10 +23,12 @@ function letFoldsMoveTogether(): Plugin {
   };
 }
 
-export default defineConfig({
+export default defineConfig(({ command }) => ({
+  // GitHub Pages serves the build from the repo's name
+  base: command === 'build' ? '/stara_szmata/' : '/',
   plugins: [letFoldsMoveTogether()],
   // nedo-web-sim finds its model weights relative to its own files, which pre-bundling would break
   optimizeDeps: { exclude: ['nedo-web-sim'], include: ['three', 'three/webgpu', 'lil-gui'] },
   worker: { format: 'es' },
   build: { target: 'es2023' },
-});
+}));

@@ -2,9 +2,11 @@
 
 A browser toy: a piece of fabric falls on a 3D character, and you move the character with your own body, through your webcam. *Stara szmata* is Polish for "old rag".
 
+**[Play it here](https://carpique.github.io/stara_szmata/)**, in a browser with WebGPU.
+
 ![Froggy](public/miniatures/froggy.png) ![Cool Banana](public/miniatures/cool-banana.png) ![Teddy](public/miniatures/teddy.png)
 
-The fabric is simulated on the GPU. Your pose is read by MediaPipe in the browser, so the camera picture never leaves your computer.
+The fabric is simulated on the GPU. Your pose is read by MediaPipe in the browser, so the camera picture never leaves your computer. The browser downloads MediaPipe's pose model (9 MB) from Google when the camera is first used.
 
 ## Running it
 
@@ -14,7 +16,6 @@ You need [Node.js](https://nodejs.org) 22.12 or newer and a browser with WebGPU,
 git clone https://github.com/Carpique/stara_szmata.git
 cd stara_szmata
 npm install
-npm run setup   # downloads the pose model for the camera
 npm run dev
 ```
 
@@ -50,11 +51,13 @@ The fabric doesn't collide with the model itself but with spheres and capsules t
 | `npm run typecheck` | checks the types |
 | `npm run build` | builds the page into `dist/` |
 
+Every push to `main` runs the checks and publishes the page to GitHub Pages (`.github/workflows/deploy.yml`).
+
 ## Credits
 
 - Fabric simulation: [NeDO-Web-Sim](https://github.com/scottstts/NeDO-Web-Sim)
 - 3D graphics: [three.js](https://github.com/mrdoob/three.js) and [three-vrm](https://github.com/pixiv/three-vrm)
-- Pose tracking: [MediaPipe](https://github.com/google-ai-edge/mediapipe)
+- Pose tracking: [MediaPipe](https://github.com/google-ai-edge/mediapipe) and its Pose Landmarker (full) model, by Google, Apache License 2.0
 - Avatars: Polygonal Mind's 100Avatars (CC0), found through [Open Source Avatars](https://github.com/ToxSam/open-source-avatars)
 - Title font: [Luckiest Guy](https://fonts.google.com/specimen/Luckiest+Guy), Apache License 2.0
 

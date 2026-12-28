@@ -2,6 +2,8 @@ import { PoseLandmarker } from '@mediapipe/tasks-vision';
 import type { Detection } from '../pose/LivePose';
 import type { FromWorker, ToWorker } from './protocol';
 
+const MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task';
+
 let landmarker: PoseLandmarker | null = null;
 const send = (message: FromWorker) => self.postMessage(message);
 
@@ -39,7 +41,7 @@ async function load(files: string) {
   const wasm = { wasmLoaderPath: `${files}vision_wasm_module_internal.js`, wasmBinaryPath: `${files}vision_wasm_module_internal.wasm` };
   return PoseLandmarker.createFromOptions(wasm, {
     // not the GPU: the fabric needs all of it, and the CPU keeps up with the camera
-    baseOptions: { modelAssetPath: `${files}pose_landmarker_full.task`, delegate: 'CPU' },
+    baseOptions: { modelAssetPath: MODEL, delegate: 'CPU' },
     runningMode: 'VIDEO',
     numPoses: 1,
   });
