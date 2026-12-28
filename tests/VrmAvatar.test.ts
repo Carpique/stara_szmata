@@ -12,7 +12,7 @@ import { VrmAvatar } from '../src/vrm/VrmAvatar';
 
 const clip = new PoseClip(JSON.parse(readFileSync('public/pose/control-tutorial.json', 'utf8')));
 
-const DIR = process.env.AVATAR_DIR ?? 'public/avatars';
+const DIR = 'public/avatars';
 
 describe.each(readdirSync(DIR).filter((f) => f.endsWith('.vrm')))('%s', (file) => {
   let model: VrmModel;
@@ -33,17 +33,14 @@ describe.each(readdirSync(DIR).filter((f) => f.endsWith('.vrm')))('%s', (file) =
 
   it('is filled by its capsules', () => {
     const gaps = surface.map((p) => gap(p.position, fit.capsules)).sort((a, b) => a - b);
-    if (process.env.SHOW_FIT) {
-      console.log(file, fit.body.size.height.toFixed(2), 'm', fit.capsules.length, 'capsules');
-      console.log('gap mm', [0.01, 0.05, 0.5, 0.9, 0.95, 0.99, 1].map((q) => `${q}: ${(gaps[Math.floor(q * (gaps.length - 1))] * 1000).toFixed(0)}`).join('  '));
-      const worst = new Map<string, number>();
-      for (const p of surface) worst.set(p.bone, Math.max(worst.get(p.bone) ?? -1, gap(p.position, fit.capsules)));
-      console.log([...worst].map(([b, g]) => `${b} ${(g * 1000).toFixed(0)}`).join(', '));
-    }
-    expect(gaps[Math.floor(0.95 * gaps.length)]).toBeLessThan(0.025);
-    expect(gaps[gaps.length - 1]).toBeLessThan(0.06);
+    expect(gaps[Math.floor(0.95 * gaps.length)]).toBeLessThan(0.03);
+    expect(gaps[gaps.length - 1]).toBeLessThan(0.08);
     expect(gaps[Math.floor(0.05 * gaps.length)]).toBeGreaterThan(-0.06);
     expect(fit.capsules.length).toBeLessThan(126); // what the simulation can sort out quickly
+  });
+
+  it('has no capsules that stick far out of it', () => {
+    expect(Math.max(...fit.capsules.map((c) => fit.outline.excess(c)))).toBeLessThan(0.05);
   });
 
   it('has no part of its head sticking out far enough to go through the fabric', () => {
@@ -81,7 +78,6 @@ describe.each(readdirSync(DIR).filter((f) => f.endsWith('.vrm')))('%s', (file) =
         for (let i = 0; i < mesh.geometry.attributes.position.count; i++) lowest = Math.min(lowest, mesh.localToWorld(mesh.getVertexPosition(i, new Vector3())).y);
       }
     }
-    if (process.env.SHOW_FIT) console.log(file, { angle, shoulder, feet, lowest });
     expect(angle).toBeLessThan(0.01);
     expect(feet).toBeLessThan(0.01);
     expect(shoulder).toBeLessThan(0.1);

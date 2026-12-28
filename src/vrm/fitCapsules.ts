@@ -20,13 +20,15 @@ export interface SurfacePoint {
 }
 
 const SAMPLE_DISTANCE = 0.015; // m
-const BALL = { most: 20, radius: 0.25, tolerance: 0.01, sink: 0.004, enough: 0.995 };
+const BALL = { least: 0.012, most: 20, radius: 0.25, tolerance: 0.01, sink: 0.004, enough: 0.995 };
 /**
  * The fabric falls on the head, so nothing of it may stick out, such as eyes: its balls may bulge out more, which lets them
  * be large in spite of the creases, and are enlarged by `extra`.
  */
-const HEAD_BALLS = { most: 30, sink: 0.02, extra: 0.006 };
+const HEAD_BALLS = { most: 30, sink: 0.02, extra: 0.008 };
 const MOST_LIMB_BALLS = 3; // to fill what a limb's capsules leave out
+/** A limb's capsule that sticks out more than this (m), such as one around a leg and a coat's tail, is replaced by up to `balls`. */
+const BAD_LIMB = { excess: 0.045, balls: 10, sink: 0.025 };
 const SLICE_HEIGHT = 0.1; // m, of the torso
 const FLAT = 1.3; // wider than this many times its thickness, a limb gets two capsules side by side
 const X = new Vector3(1, 0, 0);
@@ -69,18 +71,35 @@ export function sampleSurface({ scene, humanoid }: VrmModel): SurfacePoint[] {
       }
     }
   });
-  return visible(points);
+  return visible(thin(points));
+}
+
+/** The model's triangles in the pose it is in, 9 numbers each. */
+function trianglesOf({ scene }: VrmModel) {
+  const numbers: number[] = [];
+  scene.traverse((mesh) => {
+    if (!(mesh instanceof SkinnedMesh)) return;
+    const { index, attributes: { position } } = mesh.geometry;
+    const places = Array.from({ length: position.count }, (_, i) => mesh.localToWorld(mesh.getVertexPosition(i, new Vector3())).toArray());
+    for (let i = 0; i < (index?.count ?? position.count); i++) numbers.push(...places[index ? index.getX(i) : i]);
+  });
+  return Float32Array.from(numbers);
+}
+
+/** Leaves out points that are next to another with the same bone, facing the same way: small triangles have too many. */
+function thin(points: SurfacePoint[]) {
+  const CELL = 0.01; // m
+  const key = ({ bone, position: p, normal: n }: SurfacePoint) =>
+    [bone, ...[p.x, p.y, p.z].map((v) => Math.round(v / CELL)), ...[n.x, n.y, n.z].map((v) => Math.round(v * 2))].join();
+  return [...new Map(points.map((p) => [key(p), p])).values()];
 }
 
 /** The points that can be seen from some side: a model may have more inside, such as the backs of its eyes. */
 function visible(points: SurfacePoint[]) {
   const CELL = 0.02; // m
   const seen = new Set<SurfacePoint>();
-  const [direction, u, v] = [new Vector3(), new Vector3(), new Vector3()];
-  for (let i = 0; i < 27; i++) {
-    direction.set((i % 3) - 1, (Math.floor(i / 3) % 3) - 1, Math.floor(i / 9) - 1);
-    if (!direction.lengthSq()) continue;
-    direction.normalize();
+  const [u, v] = [new Vector3(), new Vector3()];
+  for (const direction of DIRECTIONS) {
     u.crossVectors(direction, Math.abs(direction.y) < 0.9 ? Y : X).normalize();
     v.crossVectors(direction, u);
     const nearest = new Map<string, number>();
@@ -98,7 +117,7 @@ function visible(points: SurfacePoint[]) {
 }
 
 /** Capsules that fill the model, and its proportions for the solver. */
-export function fitCapsules(model: VrmModel, surface = sampleSurface(model)): { capsules: FittedCapsule[]; body: Body } {
+export function fitCapsules(model: VrmModel, surface = sampleSurface(model)): { capsules: FittedCapsule[]; body: Body; outline: Outline } {
   const joint = (name: VRMHumanBoneName) => {
     const node = model.humanoid.getNormalizedBoneNode(name);
     if (!node) throw new Error(`the avatar has no ${name}`);
@@ -106,6 +125,7 @@ export function fitCapsules(model: VrmModel, surface = sampleSurface(model)): { 
   };
   const has = (name: VRMHumanBoneName) => model.humanoid.getNormalizedBoneNode(name) !== null;
   const of = (wanted: (bone: VRMHumanBoneName) => boolean) => surface.filter((p) => wanted(p.bone));
+  const outline = new Outline(surface, trianglesOf(model));
   const capsules: FittedCapsule[] = [];
 
   /** Along the unit vector `u` from `from`, the capsules' ends `to` away or, if not given, where the points end. */
@@ -126,8 +146,10 @@ export function fitCapsules(model: VrmModel, surface = sampleSurface(model)): { 
       const a = middle.clone().addScaledVector(wide, o);
       limb.push({ bone, a: a.clone().addScaledVector(u, start), b: a.addScaledVector(u, end), radius });
     }
-    const left = points.filter((p) => gap(p.position, limb) > BALL.tolerance);
-    capsules.push(...limb, ...fitBalls(points, left, MOST_LIMB_BALLS).map((c) => ({ ...c, bone })));
+    const good = limb.filter((c) => !outline.excess(c, BAD_LIMB.excess, true));
+    const left = good.length ? points.filter((p) => gap(p.position, good) > BALL.tolerance) : points;
+    const bad = good.length < limb.length;
+    capsules.push(...good, ...fitBalls(points, outline, left, bad ? BAD_LIMB.balls : MOST_LIMB_BALLS, bad ? BAD_LIMB.sink : BALL.sink).map((c) => ({ ...c, bone })));
     return radius;
   };
 
@@ -180,8 +202,8 @@ export function fitCapsules(model: VrmModel, surface = sampleSurface(model)): { 
   const headRadius = Math.min(hx.half, hy.half, hz.half);
   const headHalf = hx.half - headRadius;
 
-  capsules.push(...fitBalls(headPoints, headPoints, HEAD_BALLS.most, HEAD_BALLS.sink).map((c) => ({ ...c, radius: c.radius + HEAD_BALLS.extra, bone: 'head' as const })));
-  capsules.push(...fitBalls(torsoPoints).map((c) => ({ ...c, bone: c.bone === 'neck' || c.bone.endsWith('Shoulder') ? top : c.bone })));
+  capsules.push(...fitBalls(headPoints, outline, headPoints, HEAD_BALLS.most, HEAD_BALLS.sink).map((c) => ({ ...c, radius: c.radius + HEAD_BALLS.extra, bone: 'head' as const })));
+  capsules.push(...fitBalls(torsoPoints, outline).map((c) => ({ ...c, bone: c.bone === 'neck' || c.bone.endsWith('Shoulder') ? top : c.bone })));
 
   const between = (a: VRMHumanBoneName, b: VRMHumanBoneName) => joint(a).distanceTo(joint(b));
   const size = {
@@ -198,28 +220,31 @@ export function fitCapsules(model: VrmModel, surface = sampleSurface(model)): { 
     foot: Math.max(0.05, ...capsules.filter((c) => c.bone === 'leftFoot').map((c) => c.b.z - joint('leftFoot').z)),
   };
   const bigHead = { up: hy.middle - shoulders.y, half: headHalf, radius: headRadius };
-  return { capsules, body: { size, radius: { head: headRadius, ...limbRadius }, torso, bigHead } };
+  return { capsules, body: { size, radius: { head: headRadius, ...limbRadius }, torso, bigHead }, outline };
 }
 
 /**
  * Balls that fill a round part. Each point of the surface has a largest ball that touches it from inside and goes through
- * the surface nowhere else (by more than `sink`, m); of those, the ones that cover the most of the surface are taken.
+ * the surface nowhere else (by more than `sink`, m); of those, the ones that cover the most of the surface are taken. Where
+ * a part is thinner than `sink`, such as glasses, some reach far out on its other side: those are made smaller.
  */
-function fitBalls(points: SurfacePoint[], toCover = points, max = BALL.most, sink = BALL.sink): FittedCapsule[] {
-  const centre = new Vector3();
+function fitBalls(points: SurfacePoint[], outline: Outline, toCover = points, max = BALL.most, sink = BALL.sink): FittedCapsule[] {
   const off = new Vector3();
-  const candidates = toCover.filter((_, i) => i % Math.ceil(toCover.length / 600) === 0).map(({ position: p, normal: n }) => {
+  const touching = (at: SurfacePoint, radius: number) => {
+    const centre = at.position.clone().addScaledVector(at.normal, -radius);
+    const covers = toCover.flatMap(({ position }, i) => (position.distanceTo(centre) - radius < BALL.tolerance ? [i] : []));
+    return { centre, radius, covers, at };
+  };
+  const candidates = toCover.filter((_, i) => i % Math.ceil(toCover.length / 300) === 0).map((at) => {
     let radius = BALL.radius;
     for (const { position: q } of points) {
       // |q - (p - n r)| >= r - sink, solved for r
-      off.subVectors(q, p);
-      const inwards = -off.dot(n) - sink;
+      off.subVectors(q, at.position);
+      const inwards = -off.dot(at.normal) - sink;
       if (inwards > 0) radius = Math.min(radius, (off.lengthSq() - sink ** 2) / (2 * inwards));
     }
-    centre.copy(p).addScaledVector(n, -radius);
-    const covers = toCover.flatMap(({ position }, i) => (position.distanceTo(centre) - radius < BALL.tolerance ? [i] : []));
-    return { centre: centre.clone(), radius, covers };
-  }).filter((c) => c.radius > 0.012);
+    return { at, radius };
+  }).filter((c) => c.radius > BALL.least).map(({ at, radius }) => touching(at, radius));
 
   const balls: FittedCapsule[] = [];
   const open = new Set(toCover.keys());
@@ -232,7 +257,14 @@ function fitBalls(points: SurfacePoint[], toCover = points, max = BALL.most, sin
       if (n > most) [best, most] = [c, n];
     }
     if (!most) break;
-    balls.push({ bone: mostFrequent(best.covers.map((i) => toCover[i].bone)), a: best.centre, b: best.centre, radius: best.radius });
+    const ball: FittedCapsule = { bone: mostFrequent(best.covers.map((i) => toCover[i].bone)), a: best.centre, b: best.centre, radius: best.radius };
+    if (outline.excess(ball, sink + BALL.tolerance, true)) {
+      const index = candidates.indexOf(best);
+      if (best.radius * 0.6 > BALL.least) candidates[index] = touching(best.at, best.radius * 0.6);
+      else candidates.splice(index, 1);
+      continue;
+    }
+    balls.push(ball);
     for (const i of best.covers) open.delete(i);
   }
   return balls;
@@ -244,6 +276,75 @@ export const gap = (point: Vector3, capsules: FittedCapsule[]) => Math.min(...ca
   return _line.closestPointToPoint(point, true, _closest).distanceTo(point) - radius;
 }));
 
+/** The model's shape in the T-pose, to tell how far capsules stick out of it. */
+export class Outline {
+  /** points of the surface, x y z after each other, none within about `CELL` of each other */
+  private readonly points: Float32Array;
+  /** how far the surface reaches in each of `DIRECTIONS` */
+  private readonly reach: number[];
+
+  /** `triangles`: all of them, 9 numbers each. */
+  constructor(surface: SurfacePoint[], private readonly triangles: Float32Array) {
+    const CELL = 0.012; // m
+    const cells = new Map(surface.map(({ position: p }) => [`${Math.round(p.x / CELL)},${Math.round(p.y / CELL)},${Math.round(p.z / CELL)}`, p]));
+    this.points = Float32Array.from([...cells.values()].flatMap((p) => p.toArray()));
+    this.reach = DIRECTIONS.map((d) => surface.reduce((most, p) => Math.max(most, p.position.dot(d)), -Infinity));
+  }
+
+  /**
+   * How far (m) the capsule sticks out, looked at in some directions; less than `ignore` counts as nothing. Stops as soon
+   * as it is over `ignore` if `firstOnly`.
+   */
+  excess({ a, b, radius }: FittedCapsule, ignore = 0, firstOnly = false) {
+    const ends = a.equals(b) ? [a] : [a, _middle.addVectors(a, b).multiplyScalar(0.5), b];
+    let most = 0;
+    // out of everything: quick to see
+    for (const end of ends) DIRECTIONS.forEach((d, i) => { most = Math.max(most, end.dot(d) + radius - this.reach[i]); });
+    if (most <= ignore) most = 0;
+    for (const end of ends) {
+      for (const direction of DIRECTIONS) {
+        if (firstOnly && most) return most;
+        _probe.copy(end).addScaledVector(direction, radius);
+        if (ends.length > 1 && gap(_probe, [{ bone: 'hips', a, b, radius }]) < -1e-4) continue; // inside the capsule
+        const distance = this.distance(_probe);
+        if (distance > Math.max(most, ignore) && !this.contains(_probe)) most = distance;
+      }
+    }
+    return most;
+  }
+
+  private distance({ x, y, z }: Vector3) {
+    const { points: p } = this;
+    let nearest = Infinity;
+    for (let i = 0; i < p.length; i += 3) {
+      const d = (p[i] - x) ** 2 + (p[i + 1] - y) ** 2 + (p[i + 2] - z) ** 2;
+      if (d < nearest) nearest = d;
+    }
+    return Math.sqrt(nearest);
+  }
+
+  /** By the winding number, which copes with parts that overlap and with small holes. */
+  private contains({ x, y, z }: Vector3) {
+    const { triangles: t } = this;
+    let angle = 0;
+    for (let i = 0; i < t.length; i += 9) {
+      const ax = t[i] - x, ay = t[i + 1] - y, az = t[i + 2] - z;
+      const bx = t[i + 3] - x, by = t[i + 4] - y, bz = t[i + 5] - z;
+      const cx = t[i + 6] - x, cy = t[i + 7] - y, cz = t[i + 8] - z;
+      const a = Math.sqrt(ax * ax + ay * ay + az * az);
+      const b = Math.sqrt(bx * bx + by * by + bz * bz);
+      const c = Math.sqrt(cx * cx + cy * cy + cz * cz);
+      const volume = ax * (by * cz - bz * cy) + ay * (bz * cx - bx * cz) + az * (bx * cy - by * cx);
+      angle += Math.atan2(volume, a * b * c + (ax * bx + ay * by + az * bz) * c + (bx * cx + by * cy + bz * cz) * a + (cx * ax + cy * ay + cz * az) * b);
+    }
+    return angle > Math.PI; // the solid angles are twice these: more than half of all around
+  }
+}
+
+const DIRECTIONS = Array.from({ length: 27 }, (_, i) => new Vector3((i % 3) - 1, (Math.floor(i / 3) % 3) - 1, Math.floor(i / 9) - 1))
+  .filter((d) => d.lengthSq() > 0).map((d) => d.normalize());
+const _middle = new Vector3();
+const _probe = new Vector3();
 const _line = new Line3();
 const _closest = new Vector3();
 
