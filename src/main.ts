@@ -4,7 +4,7 @@ import {
 } from 'three/webgpu';
 import { Avatar } from './Avatar';
 import { CameraPose } from './camera/CameraPose';
-import { Fabric, FABRIC_MATERIALS, FIXED_DT, type FabricOptions } from './Fabric';
+import { Fabric, FABRIC_MATERIALS, FIXED_DT, MAX_MOVE, type FabricOptions } from './Fabric';
 import { BODY } from './pose/body';
 import { GpuShare } from './GpuShare';
 import { ClipPose } from './pose/ClipPose';
@@ -149,11 +149,10 @@ async function main() {
         // in every frame: the avatar keeps up with the player even when the fabric can't
         cam.pose.mirror = settings.mirror;
         solver.update(cam.pose.at(now / 1000), Math.min(0.1, elapsed));
-        avatar.draw();
       }
       owed += elapsed;
       const due = Math.floor(owed / FIXED_DT);
-      const substeps = gpu.allow(due, now);
+      const substeps = gpu.allow(due);
       if (substeps > 0) {
         // what can't be done now is dropped: the fabric slows down instead of piling up work
         owed = due > substeps ? 0 : owed - substeps * FIXED_DT;
@@ -161,9 +160,14 @@ async function main() {
           const dt = substeps * FIXED_DT;
           clipTime += dt * settings.speed;
           solver.update(moves.at(clipTime), dt);
-          avatar.draw();
         }
+      }
+      // ...but no faster than the fabric can follow in the steps it gets, or the hands would go through it
+      solver.hold(MAX_MOVE * Math.min(due, gpu.most));
+      avatar.draw();
+      if (substeps > 0) {
         avatar.collide();
+        solver.mark();
         if (dropPending && cam?.tracking) drop();
         fabric.step(substeps);
         gpu.started(substeps);

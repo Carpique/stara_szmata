@@ -24,12 +24,41 @@ export class PoseSolver {
   smoothing = 0.06;
   private readonly dirs: Directions;
   private readonly wanted = restingPose();
+  /** the pose `mark` was called in */
+  private readonly marked = { dirs: restingPose(), joints: JOINTS.map(() => new Vector3()) };
 
   /** Starts in the pose `target`. */
   constructor(target: Directions) {
     this.want(target);
     this.dirs = Object.fromEntries(BONES.map((b) => [b, this.wanted[b].clone()])) as Directions;
     this.placeJoints();
+    this.mark();
+  }
+
+  /** Remembers this pose, for `hold` to measure from. */
+  mark() {
+    for (const b of BONES) this.marked.dirs[b].copy(this.dirs[b]);
+    JOINTS.forEach((j, i) => this.marked.joints[i].copy(this.joints[j]));
+  }
+
+  /** Turns the body back as far as needed for no joint to be further than `distance` (m) from the marked pose. */
+  hold(distance: number) {
+    let moved = this.moved();
+    // turning back by a share brings the joints back by about that share, so it takes a few passes
+    for (let pass = 0; pass < 6 && moved > distance; pass++) {
+      const k = (distance / moved) * 0.98;
+      for (const b of BONES) {
+        const from = this.marked.dirs[b];
+        turnTowards(_dir.copy(from), this.dirs[b], k, Math.PI);
+        this.dirs[b].copy(_dir);
+      }
+      this.placeJoints();
+      moved = this.moved();
+    }
+  }
+
+  private moved() {
+    return Math.max(...JOINTS.map((j, i) => this.joints[j].distanceTo(this.marked.joints[i])));
   }
 
   /** Moves the body towards `target`, `dt` seconds after the previous call. */

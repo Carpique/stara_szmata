@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { ARM_CLEARANCE, BODY, RADIUS, TORSO } from '../src/pose/body';
 import { ClipPose } from '../src/pose/ClipPose';
 import { PoseSolver, type Joint } from '../src/pose/PoseSolver';
+import { restingPose } from '../src/pose/directions';
 import { LM, PoseClip } from '../src/pose/recording';
 
 const clip = new PoseClip(JSON.parse(readFileSync('public/pose/control-tutorial.json', 'utf8')));
@@ -95,5 +96,37 @@ describe('PoseSolver over the whole recording', () => {
       if (p[LM.leftWrist].y - p[LM.leftShoulder].y > 0.15 && solver.joints.leftHand.y > solver.joints.leftShoulder.y + 0.2) up++;
     });
     expect(up).toBeGreaterThan(30);
+  });
+});
+
+describe('hold', () => {
+  const farthest = (solver: PoseSolver, before: Record<Joint, Vector3>) =>
+    Math.max(...(Object.keys(before) as Joint[]).map((j) => solver.joints[j].distanceTo(before[j])));
+  const copy = (solver: PoseSolver) => Object.fromEntries(Object.entries(solver.joints).map(([j, p]) => [j, p.clone()])) as Record<Joint, Vector3>;
+
+  it('keeps every joint within the distance, also in the fastest moves, and still gets there', () => {
+    const solver = new PoseSolver(restingPose());
+    solver.smoothing = 0.015;
+    const up = restingPose();
+    up.leftUpperArm.set(0.3, 1, 0.1).normalize();
+    up.leftForearm.set(0, 1, 0);
+    for (let i = 0; i < 120; i++) {
+      const before = copy(solver);
+      solver.update(up, 1 / 30);
+      solver.hold(0.06);
+      expect(farthest(solver, before)).toBeLessThan(0.0601);
+      solver.mark();
+    }
+    expect(solver.joints.leftHand.y).toBeGreaterThan(solver.joints.leftShoulder.y + 0.5);
+  });
+
+  it('holds throughout the recording', () => {
+    let before: Record<Joint, Vector3> | null = null;
+    play((solver) => {
+      solver.hold(0.02);
+      if (before) expect(farthest(solver, before)).toBeLessThan(0.0201);
+      before = copy(solver);
+      solver.mark();
+    });
   });
 });

@@ -2,8 +2,13 @@ import { ClothPresets, createClothGrid, createWorld, type ClothBody, type World 
 import { createGeometryFromCloth, createThreeBinding, createThreeSyncGroup, getWebGPUDevice, type ThreeBinding, type ThreeSyncGroup } from 'nedo-web-sim/three';
 import { DoubleSide, Mesh, MeshStandardMaterial, type Scene, type WebGPURenderer } from 'three/webgpu';
 
-/** On an M4 the default fabric needs the GPU for 23 ms per 33 ms at this step, which leaves room for MediaPipe; at 1/120 s it needs 34. */
+/** On an M4 the default fabric needs the GPU for 23 ms per 33 ms at this step; at 1/120 s it needs 34. */
 export const FIXED_DT = 1 / 90;
+/**
+ * The furthest (m) any part of the body may move in one step: beyond that, thin ones like the hands jump through the
+ * fabric and stay stuck in it. 22 mm held in fast arm swings, 30 mm didn't; stiffer fabric or contacts made no difference.
+ */
+export const MAX_MOVE = 0.02;
 
 export type FabricMaterial = keyof typeof ClothPresets;
 export const FABRIC_MATERIALS = Object.keys(ClothPresets) as FabricMaterial[];

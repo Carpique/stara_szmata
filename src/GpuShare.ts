@@ -17,22 +17,23 @@ export class GpuShare {
   /** substeps per turn when heavy */
   private turn = 2;
   private running = false;
-  private lastStart = -Infinity;
 
   constructor(private readonly queue: GPUQueue, private readonly substepMs: number, private readonly maxSubsteps: number) {}
 
+  /** The most substeps to run at a time. */
+  get most() {
+    return this.heavy ? this.turn : this.maxSubsteps;
+  }
+
   /** How many of the `due` substeps to run now; 0: leave the GPU alone in this frame. */
-  allow(due: number, now: number) {
-    if (this.running) return 0;
-    if (!this.heavy || now - this.lastStart > 1000) return Math.min(due, this.maxSubsteps);
-    return Math.min(due, this.turn);
+  allow(due: number) {
+    return this.running ? 0 : Math.min(due, this.most);
   }
 
   /** To be called right after handing `substeps` of work to the GPU. */
   started(substeps: number) {
     const start = performance.now();
     this.running = true;
-    this.lastStart = start;
     void this.queue.onSubmittedWorkDone().then(() => {
       this.running = false;
       const ms = performance.now() - start;
