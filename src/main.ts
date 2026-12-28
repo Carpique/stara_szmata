@@ -2,7 +2,7 @@ import GUI from 'lil-gui';
 import {
   CanvasTexture, CircleGeometry, Color, DirectionalLight, HemisphereLight, Mesh, MeshBasicMaterial, PerspectiveCamera, Scene, SRGBColorSpace, WebGPURenderer,
 } from 'three/webgpu';
-import { Avatar } from './Avatar';
+import { Avatar, type Character } from './Avatar';
 import { CameraPose } from './camera/CameraPose';
 import { Fabric, FABRIC_MATERIALS, SEARCH_DISTANCE, SELF_COLLISION, STEP_RATES, type FabricOptions, type SimulationOptions } from './Fabric';
 import { BODY } from './pose/body';
@@ -11,6 +11,8 @@ import { ClipPose } from './pose/ClipPose';
 import { SessionLog } from './SessionLog';
 import { PoseSolver } from './pose/PoseSolver';
 import { PoseClip } from './pose/recording';
+import { loadVrm } from './vrm/loadVrm';
+import { VrmAvatar } from './vrm/VrmAvatar';
 
 const AVATAR_SCREEN_HEIGHT = 0.5; // of the window's height
 const GROUND_SCREEN_HEIGHT = 0.2; // up from the window's bottom
@@ -22,7 +24,17 @@ const choiceButtons = [$<HTMLButtonElement>('start-recording'), $<HTMLButtonElem
 const CLIP_SMOOTHING = 0.06; // s
 const CAMERA_SMOOTHING = 0.015; // the poses are smoothed already, and lag shows
 
-const settings: FabricOptions & SimulationOptions & { speed: number; mirror: boolean; showCamera: boolean; stats: boolean } = {
+/**
+ * All but the plain body are files in public/avatars/, by Polygonal Mind, CC0: from 100Avatars R1 (the penguin: R2) in
+ * github.com/ToxSam/open-source-avatars.
+ */
+const AVATARS = {
+  Froggy: 'froggy', Teddy: 'teddy', Skelly: 'skelly', 'Cool Banana': 'cool-banana', 'Chill Penguin': 'chill-penguin', Snowy: 'snowy', 'Plain body': 'plain',
+} as const;
+
+const settings: FabricOptions & SimulationOptions & { avatar: (typeof AVATARS)[keyof typeof AVATARS]; showCapsules: boolean; speed: number; mirror: boolean; showCamera: boolean; stats: boolean } = {
+  avatar: 'froggy',
+  showCapsules: false,
   material: 'denim',
   color: '#c0304a',
   width: 2.8,
@@ -70,9 +82,20 @@ async function main() {
   addEventListener('resize', resize);
 
   const moves = new ClipPose(clip);
-  const solver = new PoseSolver(moves.at(0));
   const fabric = await Fabric.create(renderer, scene, settings);
-  const avatar = new Avatar(fabric.world, solver);
+  const avatars = new Map<string, Character>(); // those that were used already
+  const getAvatar = async (name: typeof settings.avatar) => {
+    let found = avatars.get(name);
+    if (!found) {
+      found = name === 'plain'
+        ? new Avatar(new PoseSolver(moves.at(0)))
+        : new VrmAvatar(await loadVrm(`${import.meta.env.BASE_URL}avatars/${name}.vrm`), moves.at(0));
+      avatars.set(name, found);
+    }
+    return found;
+  };
+  let avatar = await getAvatar(settings.avatar);
+  avatar.moveTo(fabric.world);
   scene.add(avatar.object);
 
   let mode: 'recording' | 'camera' | null = null; // null: the choice is on the screen
@@ -110,7 +133,7 @@ async function main() {
     if (!mode) return;
     dropPending = false;
     log.event(`drop ${JSON.stringify(settings)}`);
-    fabric.drop(settings, solver.joints.headHigh); // the head leans out over the hips, and is what the fabric lands on
+    fabric.drop(settings, avatar.solver.joints.headHigh); // the head leans out over the hips, and is what the fabric lands on
     setPaused(false);
   };
   const restart = async () => {
@@ -125,9 +148,34 @@ async function main() {
       showChoice(e instanceof Error ? e.message : String(e));
     }
   };
+  const showCapsules = () => { if (avatar instanceof VrmAvatar) avatar.showCapsules(settings.showCapsules); };
+  const changeAvatar = async () => {
+    const name = settings.avatar;
+    let next: Character;
+    try {
+      next = await getAvatar(name);
+    } catch (e) {
+      console.error(e);
+      if (name === settings.avatar) showChoice(`The avatar didn't load: ${e instanceof Error ? e.message : String(e)}`);
+      return;
+    }
+    if (name !== settings.avatar || next === avatar) return; // another one was chosen in the meantime
+    avatar.leave(fabric.world);
+    scene.remove(avatar.object);
+    const { smoothing } = avatar.solver;
+    avatar = next;
+    showCapsules();
+    avatar.solver.smoothing = smoothing;
+    avatar.solver.update(cam ? cam.pose.at(performance.now() / 1000) : moves.at(clipTime), 1); // long enough to get there
+    avatar.draw();
+    avatar.moveTo(fabric.world);
+    scene.add(avatar.object);
+    redraw = true;
+    if (!dropPending) drop();
+  };
   const begin = (chosen: 'recording' | 'camera') => {
     mode = chosen;
-    solver.smoothing = chosen === 'camera' ? CAMERA_SMOOTHING : CLIP_SMOOTHING;
+    avatar.solver.smoothing = chosen === 'camera' ? CAMERA_SMOOTHING : CLIP_SMOOTHING;
     clipTime = 0;
     $('overlay').hidden = true;
     (document.activeElement as HTMLElement | null)?.blur();
@@ -147,7 +195,7 @@ async function main() {
     choiceButtons[0].focus();
   };
 
-  createPanel(fabric, { drop, restart, showChoice, changed: () => { redraw = true; } }, {
+  createPanel(fabric, { drop, restart, showChoice, changeAvatar, showCapsules, changed: () => { redraw = true; } }, {
     start: () => log.begin({
       mode, settings: { ...settings }, canvas: [renderer.domElement.width, renderer.domElement.height], pixelRatio: devicePixelRatio, fixedDt: fabric.dt, browser: navigator.userAgent,
     }),
@@ -183,7 +231,7 @@ async function main() {
         // in every frame: the avatar keeps up with the player even when the fabric can't
         cam.pose.mirror = settings.mirror;
         target = cam.pose.at(now / 1000);
-        solver.update(target, Math.min(0.1, elapsed));
+        avatar.solver.update(target, Math.min(0.1, elapsed));
       }
       owed += elapsed;
       const due = Math.floor(owed / fabric.dt);
@@ -195,7 +243,7 @@ async function main() {
           const dt = substeps * fabric.dt;
           clipTime += dt * settings.speed;
           target = moves.at(clipTime);
-          solver.update(target, dt);
+          avatar.solver.update(target, dt);
         }
       }
       if (log.active) log.frame([due, substeps, gpu.most, gpu.load, cam?.inferenceMs ?? 0, cam?.rate ?? 0, Number(cam?.tracking ?? false)], target);
@@ -219,7 +267,7 @@ async function main() {
   if (import.meta.env.DEV) {
     Object.assign(window, {
       __fabrics: {
-        fabric, solver, camera, settings, gpu,
+        fabric, camera, get avatar() { return avatar; }, get solver() { return avatar.solver; }, settings, gpu,
         get cam() { return cam; }, get mode() { return mode; }, get clipTime() { return clipTime; }, get paused() { return paused; },
       },
     });
@@ -263,9 +311,11 @@ function placeCamera(camera: PerspectiveCamera) {
   camera.position.set(0, visible * (0.5 - GROUND_SCREEN_HEIGHT), visible / 2 / Math.tan((camera.fov * Math.PI) / 360));
 }
 
-function createPanel(fabric: Fabric, { drop, restart, showChoice, changed }: { drop: () => void; restart: () => void; showChoice: () => void; changed: () => void }, log: { start: () => void; save: () => void }) {
+function createPanel(fabric: Fabric, { drop, restart, changeAvatar, showCapsules, showChoice, changed }: { drop: () => void; restart: () => void; changeAvatar: () => void; showCapsules: () => void; showChoice: () => void; changed: () => void }, log: { start: () => void; save: () => void }) {
   const gui = new GUI({ container: $('settings'), title: 'Settings' });
   gui.onChange(changed);
+  gui.add(settings, 'avatar', AVATARS).name('Avatar').onChange(changeAvatar);
+  gui.add(settings, 'showCapsules').name('Show what the fabric feels').onChange(showCapsules);
   gui.add(settings, 'material', FABRIC_MATERIALS).name('Fabric').onChange(() => fabric.setMaterial(settings.material));
   gui.addColor(settings, 'color').name('Colour').onChange(() => fabric.setColor(settings.color));
   gui.add(settings, 'width', 0.6, 3.6, 0.1).name('Width (m)').onFinishChange(drop);

@@ -1,5 +1,5 @@
 import { Quaternion, Vector3 } from 'three';
-import { ARM_CLEARANCE, BODY, RADIUS, TORSO } from './body';
+import { ARM_CLEARANCE, PLAIN_BODY, type Body } from './body';
 import { BONES, clamp, restingPose, type Directions } from './directions';
 
 const JOINTS = [
@@ -26,7 +26,7 @@ export class PoseSolver {
   private readonly wanted = restingPose();
 
   /** Starts in the pose `target`. */
-  constructor(target: Directions) {
+  constructor(target: Directions, readonly body: Body = PLAIN_BODY) {
     this.want(target);
     this.dirs = Object.fromEntries(BONES.map((b) => [b, this.wanted[b].clone()])) as Directions;
     this.placeJoints();
@@ -58,7 +58,7 @@ export class PoseSolver {
   }
 
   private placeJoints() {
-    const { joints: j, dirs: d } = this;
+    const { joints: j, dirs: d, body: { size: BODY, radius: RADIUS } } = this;
     j.pelvis.set(0, 0, 0);
     along(j.leftHip, j.pelvis, d.hips, BODY.hipHalfWidth);
     along(j.rightHip, j.pelvis, d.hips, -BODY.hipHalfWidth);
@@ -106,8 +106,13 @@ export class PoseSolver {
 
   private pushOutOfTorso(point: Vector3, margin: number) {
     let moved = false;
-    for (const part of TORSO) {
-      this.torsoPart(part.at, _centre, _axis);
+    const { torso, bigHead } = this.body;
+    for (const part of bigHead ? [...torso, bigHead] : torso) {
+      if ('at' in part) this.torsoPart(part.at, _centre, _axis);
+      else {
+        along(_centre, this.joints.neck, this.dirs.head, part.up);
+        _axis.copy(this.dirs.shoulders);
+      }
       const s = clamp(_off.subVectors(point, _centre).dot(_axis), part.half);
       _off.addScaledVector(_axis, -s);
       const gap = part.radius + margin - _off.length();

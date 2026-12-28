@@ -27,5 +27,16 @@ export const TORSO = [
   { name: 'chest', at: 0.78, half: 0.08, radius: 0.11 },
 ] as const;
 
+/** What the solver has to know about a body. */
+export interface Body {
+  size: Record<keyof typeof BODY, number>;
+  radius: { head: number; upperArm: number; forearm: number; foot: number };
+  torso: readonly { at: number; half: number; radius: number }[];
+  /** a head big enough for raised arms to run into: a sideways capsule, `up` from the shoulder line */
+  bigHead?: { up: number; half: number; radius: number };
+}
+
+export const PLAIN_BODY: Body = { size: BODY, radius: RADIUS, torso: TORSO };
+
 /** Room kept between the arms and the torso, so that fabric between them isn't crushed. */
 export const ARM_CLEARANCE = 0.02;

@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@mediapipe/tasks-vision": "0.10.35",
+    "@pixiv/three-vrm": "3.7.0",
     "lil-gui": "0.20.0",
     "nedo-web-sim": "0.7.0",
     "three": "0.187.0"
