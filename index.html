@@ -15,12 +15,34 @@
     </div>
     <div id="title-page">
       <h1 data-text="Stara Szmata">Stara Szmata</h1>
-      <div id="choice" class="avatars" role="group" aria-label="Avatars" hidden></div>
-      <p id="message">Loading…</p>
+      <div id="below-title">
+        <div id="choice" class="avatars" role="group" aria-label="Avatars" hidden></div>
+        <p id="wait">Momencik...</p>
+      </div>
+      <p id="message"></p>
     </div>
-    <div id="switcher" class="avatars" hidden>
-      <div id="others" role="group" aria-label="Other avatars" inert></div>
-      <button id="current" type="button" class="miniature" aria-expanded="false" aria-controls="others"></button>
+    <div id="tools" hidden>
+      <div id="switcher" class="avatars">
+        <div id="others" role="group" aria-label="Other avatars" inert></div>
+        <button id="current" type="button" class="miniature" aria-expanded="false" aria-controls="others"></button>
+      </div>
+      <button id="drop" type="button" title="Drop a new fabric" aria-label="Drop a new fabric">
+        <svg viewBox="0 0 100 100" aria-hidden="true">
+          <path id="cloth" d="M10 24 Q20 14 32 19 T56 15 T89 11 Q95 24 89 38 T92 63 Q94 76 86 87 Q74 82 62 88 T37 85 T13 91 Q5 78 11 65 T7 43 Q5 32 10 24Z" />
+          <g fill="#000" opacity="0.24">
+            <path d="M32 19 Q38 35 30 50 Q26 38 32 19Z" />
+            <path d="M89 38 Q72 41 58 55 Q70 54 89 38Z" />
+            <path d="M62 88 Q63 72 50 61 Q50 75 62 88Z" />
+            <path d="M11 65 Q25 62 36 69 Q23 73 11 65Z" />
+          </g>
+          <g fill="#fff" opacity="0.3">
+            <path d="M56 15 Q55 32 44 45 Q46 29 56 15Z" />
+            <path d="M92 63 Q79 61 68 68 Q80 73 92 63Z" />
+            <path d="M7 43 Q18 42 27 53 Q15 54 7 43Z" />
+            <path d="M37 85 Q35 76 41 67 Q45 76 37 85Z" />
+          </g>
+        </svg>
+      </button>
     </div>
     <video id="camera" muted playsinline hidden></video>
     <div id="notice" hidden></div>

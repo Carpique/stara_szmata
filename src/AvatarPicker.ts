@@ -76,6 +76,11 @@ export class AvatarPicker {
   }
 }
 
+/** Done when all the miniatures can be shown, or didn't load. */
+export async function loadMiniatures() {
+  await Promise.allSettled(AVATARS.map(({ id }) => picture(id).decode()));
+}
+
 function picture(id: AvatarId) {
   const img = document.createElement('img');
   img.src = `${import.meta.env.BASE_URL}miniatures/${id}.png`;

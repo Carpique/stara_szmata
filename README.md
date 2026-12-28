@@ -26,7 +26,7 @@ Open the address it prints and click an avatar. It starts with recorded moves, a
 | | |
 |---|---|
 | **Space** | pause or continue |
-| **Enter** | drop a new fabric |
+| **Enter**, or the **fabric, lower left** | drop a new fabric |
 | **Miniature, lower left** | change the avatar |
 | **Settings, upper right** | the fabric's material, colour and size, camera or recorded moves, simulation quality |
 

@@ -3,7 +3,7 @@ import {
   CanvasTexture, CircleGeometry, Color, DirectionalLight, HemisphereLight, Mesh, MeshBasicMaterial, PerspectiveCamera, Scene, SRGBColorSpace, WebGPURenderer,
 } from 'three/webgpu';
 import { Avatar, type Character } from './Avatar';
-import { AvatarPicker } from './AvatarPicker';
+import { AvatarPicker, loadMiniatures } from './AvatarPicker';
 import type { AvatarId } from './avatars';
 import { CameraPose } from './camera/CameraPose';
 import { Fabric, FABRIC_MATERIALS, SEARCH_DISTANCE, SELF_COLLISION, STEP_RATES, type FabricOptions, type SimulationOptions } from './Fabric';
@@ -48,7 +48,7 @@ const settings: FabricOptions & SimulationOptions & { avatar: AvatarId; moves: (
 
 main().catch((e: unknown) => {
   console.error(e);
-  $('choice').hidden = $('switcher').hidden = true;
+  $('choice').hidden = $('wait').hidden = $('tools').hidden = true;
   $('title-page').hidden = false;
   $('message').textContent = `Can't start: ${e instanceof Error ? e.message : String(e)}`;
 });
@@ -56,6 +56,7 @@ main().catch((e: unknown) => {
 async function main() {
   if (!navigator.gpu) throw new Error('this browser has no WebGPU. Use a current Chrome, Edge or Safari.');
 
+  const miniatures = loadMiniatures(); // meanwhile
   const response = await fetch(`${import.meta.env.BASE_URL}pose/control-tutorial.json`);
   if (!response.ok) throw new Error(`the pose recording didn't load (${response.status})`);
   const clip = new PoseClip(await response.json());
@@ -148,6 +149,7 @@ async function main() {
   const showCapsules = () => { if (avatar instanceof VrmAvatar) avatar.showCapsules(settings.showCapsules); };
   /** Swaps the avatar, and starts if the title page is on the screen. */
   const chooseAvatar = async (name: AvatarId) => {
+    if (!mode) $('wait').hidden = false;
     const before = settings.avatar;
     settings.avatar = name;
     let next: Character;
@@ -186,7 +188,7 @@ async function main() {
     owed = 0;
     avatar.object.visible = true;
     $('title-page').hidden = true;
-    $('switcher').hidden = false;
+    $('tools').hidden = false;
     useRecording();
     drop();
     if (settings.moves === 'camera') void useCamera();
@@ -240,7 +242,8 @@ async function main() {
     avatar.object.visible = false;
     $('message').textContent = message;
     $('title-page').hidden = false;
-    $('switcher').hidden = true;
+    $('tools').hidden = true;
+    $('wait').hidden = true;
     picker.reset();
   };
 
@@ -249,6 +252,10 @@ async function main() {
       mode, settings: { ...settings }, canvas: [renderer.domElement.width, renderer.domElement.height], pixelRatio: devicePixelRatio, fixedDt: fabric.dt, browser: navigator.userAgent,
     }),
     save: () => log.save(),
+  });
+  $('drop').addEventListener('click', (e) => {
+    drop();
+    if (e.detail) $('drop').blur(); // clicked, not pressed with a key
   });
   setUpKeys({ drop, togglePause: () => mode && setPaused(!paused) });
   // another app or window, or another tab; it stays paused until Space is pressed
@@ -300,6 +307,7 @@ async function main() {
     renderer.render(scene, camera);
     showStats(elapsed);
   });
+  await miniatures;
   showTitle();
 
   if (import.meta.env.DEV) {
@@ -349,13 +357,22 @@ function placeCamera(camera: PerspectiveCamera) {
   camera.position.set(0, visible * (0.5 - GROUND_SCREEN_HEIGHT), visible / 2 / Math.tan((camera.fov * Math.PI) / 360));
 }
 
+/** The button that drops a fabric looks like the fabric. */
+function showColor() {
+  $('cloth').style.fill = settings.color;
+}
+
 function createPanel(fabric: Fabric, { drop, restart, changeMoves, showCapsules, showTitle, changed }: { drop: () => void; restart: () => void; changeMoves: () => void; showCapsules: () => void; showTitle: () => void; changed: () => void }, log: { start: () => void; save: () => void }) {
   const gui = new GUI({ container: $('settings'), title: 'Settings' });
   gui.onChange(changed);
   gui.add(settings, 'moves', MOVES).name('Moves').onChange(changeMoves);
   gui.add(settings, 'showCapsules').name('Show what the fabric feels').onChange(showCapsules);
   gui.add(settings, 'material', FABRIC_MATERIALS).name('Fabric').onChange(() => fabric.setMaterial(settings.material));
-  gui.addColor(settings, 'color').name('Colour').onChange(() => fabric.setColor(settings.color));
+  gui.addColor(settings, 'color').name('Colour').onChange(() => {
+    fabric.setColor(settings.color);
+    showColor();
+  });
+  showColor();
   gui.add(settings, 'width', 0.6, 3.6, 0.1).name('Width (m)').onFinishChange(drop);
   gui.add(settings, 'length', 0.6, 3.6, 0.1).name('Length (m)').onFinishChange(drop);
   const detail = {
