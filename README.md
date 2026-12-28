@@ -8,6 +8,15 @@ A browser toy: a piece of fabric falls on a 3D character, and you move the chara
 
 The fabric is simulated on the GPU. Your pose is read by MediaPipe in the browser, so the camera picture never leaves your computer. The browser downloads MediaPipe's pose model (9 MB) from Google when the camera is first used.
 
+## How it works
+
+The fabric simulation is based on the paper [Neural Deformable Optimizer (NeDO)](https://zhoujingyu.com/nedo/) by Zhou et al., through its browser version, [NeDO-Web-Sim](https://github.com/scottstts/NeDO-Web-Sim). Getting it to run in real time next to the pose tracking took two compromises:
+
+- **Self-collision detection is off**, so folds of the fabric can pass through each other. You can switch it on in the settings, if your GPU can take it.
+- **Pose tracking runs on the CPU**, which leaves the whole GPU to the fabric.
+
+It runs smoothly on Apple M4 and M5, the only chips it has been tested on so far.
+
 ## Running it
 
 You need [Node.js](https://nodejs.org) 22.12 or newer and a browser with WebGPU, such as a current Chrome, Edge or Safari.
