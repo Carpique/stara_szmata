@@ -1,3 +1,4 @@
+@font-face { font-family: 'Luckiest Guy'; src: url('/fonts/LuckiestGuy-Regular.ttf') format('truetype'); font-display: block; }
 html, body { margin: 0; height: 100%; background: #000; color: #ddd; font: 14px system-ui, sans-serif; overflow: hidden; }
 #view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
 [hidden] { display: none !important; }
@@ -7,18 +8,71 @@ html, body { margin: 0; height: 100%; background: #000; color: #ddd; font: 14px 
 #fullscreen { width: 28px; height: 28px; padding: 0; border: 0; background: #222; color: #ddd; font-size: 16px; cursor: pointer; }
 #fullscreen:hover { background: #333; }
 
-#overlay { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; z-index: 1; }
-#choice { display: flex; gap: 16px; }
-#choice button { padding: 14px 32px; border: 1px solid #888; border-radius: 6px; background: #000c; color: #fff; font-size: 20px; cursor: pointer; }
-#choice button:disabled { color: #888; border-color: #444; cursor: default; }
-#choice button:not(:disabled):hover { background: #333; }
-#message { max-width: 480px; min-height: 1.4em; padding: 6px 16px; border-radius: 6px; background: #000c; text-align: center; color: #bbb; }
+/*
+ * The title looks and stands as in the Bird Revenge game, which is laid out in a world of 1280 x 720 that fills the
+ * window as far as it can, down at the bottom; --px is one pixel of it.
+ */
+#title-page { --px: min(100vw / 1280, 100vh / 720); --title-size: calc(150 * var(--px)); --title-y: calc(100vh - 550 * var(--px)); position: fixed; inset: 0; z-index: 1; }
+@media (orientation: portrait) {
+  #title-page { --px: calc(100vw / 1280); --title-size: calc(180 * var(--px)); --title-y: 27vh; }
+}
+#title-page h1 {
+  position: absolute; top: var(--title-y); left: 50%; transform: translate(-50%, -50%); margin: 0; white-space: nowrap;
+  font: 400 var(--title-size)/1 'Luckiest Guy', Georgia, serif; color: #ffd23f; paint-order: stroke fill;
+  -webkit-text-stroke: 0.067em #c0392b; text-shadow: 0.038em 0.038em 0 #2b2b2b;
+}
+/* the light around it */
+#title-page h1::before {
+  content: attr(data-text); position: absolute; inset: 0; z-index: -1; color: #fff6d8; -webkit-text-stroke: 0.2em #fff6d8;
+  text-shadow: none; filter: blur(0.07em); opacity: 0.8;
+}
+#choice {
+  --size: clamp(44px, 75 * var(--px), 100px);
+  position: absolute; top: calc(var(--title-y) + 0.7 * var(--title-size)); left: 0; right: 0; box-sizing: border-box; padding: calc(0.3 * var(--size)) 24px; /* room to magnify */
+  display: flex; justify-content: safe center; gap: calc(0.12 * var(--size)); overflow: auto hidden; scrollbar-width: thin; scrollbar-color: #666 transparent;
+}
+#message {
+  position: absolute; bottom: 24px; left: 50%; transform: translateX(-50%); box-sizing: border-box; width: max-content; max-width: min(480px, 100vw);
+  margin: 0; padding: 6px 16px; border-radius: 6px; background: #000c; text-align: center; color: #bbb;
+}
 
-#camera { position: fixed; left: 12px; bottom: 36px; width: 200px; border-radius: 4px; opacity: 0.8; }
+/* An avatar's face in a circle, its head sticking out at the top. The pictures (scripts/miniatures.ts) have these proportions. */
+.miniature {
+  position: relative; flex: none; width: calc(1.2 * var(--size)); height: calc(1.3 * var(--size)); padding: 0; border: 0; background: none;
+  cursor: pointer; transition: transform 0.15s ease-out, filter 0.15s; -webkit-tap-highlight-color: transparent;
+}
+.miniature::before {
+  content: ''; position: absolute; left: calc(0.1 * var(--size)); bottom: 0; box-sizing: border-box; width: var(--size); height: var(--size);
+  border: calc(0.05 * var(--size)) solid #d8232a; border-radius: 50%; background: #f3e2c0;
+}
+.miniature img { position: absolute; inset: 0; width: 100%; height: 100%; }
+.miniature:hover { transform: scale(1.07); }
+/*
+ * On the title page, the avatar pointed at is magnified, or the default one if there is none, and the others are smaller.
+ * Those are dimmed too, except for the default one.
+ */
+#choice .miniature { transform: scale(0.85); }
+#choice .miniature:is(:hover, :focus-visible, .loading),
+#choice:not(:has(.miniature:is(:hover, :focus-visible, .loading))) .default { transform: scale(1.35); z-index: 1; }
+#choice .miniature:not(.default, .loading, :hover, :focus-visible) { filter: brightness(0.45); }
+.miniature:focus-visible { outline: none; }
+.miniature:focus-visible::before { box-shadow: 0 0 0 3px #fff; }
+.miniature.loading { animation: loading 0.5s infinite alternate ease-in-out; }
+@keyframes loading { to { opacity: 0.4; } }
+
+#switcher { --size: 76px; position: fixed; left: 12px; bottom: 12px; z-index: 2; }
+#others {
+  position: absolute; bottom: 100%; left: 0; box-sizing: border-box; width: max-content; scrollbar-gutter: stable; max-height: calc(100vh - 1.3 * var(--size) - 24px); padding: 8px 12px 8px 0;
+  display: flex; flex-direction: column; gap: 8px; overflow: hidden auto; scrollbar-width: thin; scrollbar-color: #666 transparent;
+  clip-path: inset(100% 0 0 0); transition: clip-path 0.25s ease-out;
+}
+#switcher.open #others { clip-path: inset(0); }
+
+#camera { position: fixed; right: 12px; bottom: 36px; width: 200px; border-radius: 4px; opacity: 0.8; }
 #camera.mirrored { transform: scaleX(-1); }
-#notice { position: fixed; top: 44px; left: 50%; transform: translateX(-50%); color: #ddd; }
+#notice { position: fixed; top: 44px; left: 50%; transform: translateX(-50%); color: #ddd; text-align: center; }
 #paused {
   position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none;
   color: #fff; font-size: clamp(64px, 14vw, 220px); font-weight: 700; text-shadow: 0 0 24px #000, 0 0 6px #000;
 }
-#stats { position: fixed; left: 12px; bottom: 12px; color: #888; font-variant-numeric: tabular-nums; }
+#stats { position: fixed; right: 12px; bottom: 12px; color: #888; font-variant-numeric: tabular-nums; }

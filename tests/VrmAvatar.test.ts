@@ -2,31 +2,15 @@ import { readdirSync, readFileSync } from 'node:fs';
 import type { VRMHumanBoneName } from '@pixiv/three-vrm';
 import { SkinnedMesh, Vector3 } from 'three';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { readVrm } from '../scripts/readVrm';
 import { ClipPose } from '../src/pose/ClipPose';
 import { PoseClip } from '../src/pose/recording';
 import type { Joint } from '../src/pose/PoseSolver';
 import { fitCapsules, gap, sampleSurface, type SurfacePoint } from '../src/vrm/fitCapsules';
-import { createVrmLoader, prepareVrm, type VrmModel } from '../src/vrm/loadVrm';
+import type { VrmModel } from '../src/vrm/loadVrm';
 import { VrmAvatar } from '../src/vrm/VrmAvatar';
 
 const clip = new PoseClip(JSON.parse(readFileSync('public/pose/control-tutorial.json', 'utf8')));
-
-/** The model without its pictures, which Node can't decode. */
-async function load(path: string) {
-  const file = readFileSync(path);
-  const jsonLength = file.readUInt32LE(12);
-  const json = JSON.parse(file.toString('utf8', 20, 20 + jsonLength));
-  delete json.images;
-  delete json.textures;
-  json.materials = json.materials.map(() => ({}));
-  let text = JSON.stringify(json);
-  text += ' '.repeat((4 - (Buffer.byteLength(text) % 4)) % 4);
-  const body = Buffer.from(text);
-  const out = Buffer.concat([file.subarray(0, 20), body, file.subarray(20 + jsonLength)]);
-  out.writeUInt32LE(out.length, 8);
-  out.writeUInt32LE(body.length, 12);
-  return prepareVrm(await createVrmLoader().parseAsync(out.buffer.slice(out.byteOffset, out.byteOffset + out.length) as ArrayBuffer, ''));
-}
 
 const DIR = process.env.AVATAR_DIR ?? 'public/avatars';
 
@@ -35,7 +19,7 @@ describe.each(readdirSync(DIR).filter((f) => f.endsWith('.vrm')))('%s', (file) =
   let surface: SurfacePoint[];
   let fit: ReturnType<typeof fitCapsules>;
   beforeAll(async () => {
-    model = await load(`${DIR}/${file}`);
+    ({ model } = await readVrm(`${DIR}/${file}`));
     surface = sampleSurface(model);
     fit = fitCapsules(model, surface);
   });

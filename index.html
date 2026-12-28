@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>Fabrics</title>
+    <title>Stara Szmata</title>
     <link rel="icon" href="data:," />
     <link rel="stylesheet" href="/src/style.css" />
   </head>
@@ -13,15 +13,17 @@
       <div id="settings"></div>
       <button id="fullscreen" type="button" title="Full screen" aria-label="Full screen">⛶</button>
     </div>
-    <div id="overlay">
-      <div id="choice" hidden>
-        <button id="start-recording" type="button">Recorded moves</button>
-        <button id="start-camera" type="button">Camera</button>
-      </div>
+    <div id="title-page">
+      <h1 data-text="Stara Szmata">Stara Szmata</h1>
+      <div id="choice" class="avatars" role="group" aria-label="Avatars" hidden></div>
       <p id="message">Loading…</p>
     </div>
+    <div id="switcher" class="avatars" hidden>
+      <div id="others" role="group" aria-label="Other avatars" inert></div>
+      <button id="current" type="button" class="miniature" aria-expanded="false" aria-controls="others"></button>
+    </div>
     <video id="camera" muted playsinline hidden></video>
-    <div id="notice" hidden>Step back until the camera sees you</div>
+    <div id="notice" hidden></div>
     <div id="paused" hidden>Paused</div>
     <div id="stats" hidden></div>
     <script type="module" src="/src/main.ts"></script>
