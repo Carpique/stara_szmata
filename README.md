@@ -1,8 +1,10 @@
 # Stara Szmata
 
-A browser toy: a piece of fabric falls on a 3D character, and you move the character with your own body, through your webcam. *Stara szmata* is Polish for "old rag".
+## ▶ Play it: [carpique.github.io/stara_szmata](https://carpique.github.io/stara_szmata/)
 
-**[Play it here](https://carpique.github.io/stara_szmata/)**, in a browser with WebGPU.
+Runs in any browser with WebGPU, such as a current Chrome, Edge or Safari. Nothing to install.
+
+A browser toy: a piece of fabric falls on a 3D character, and you move the character with your own body, through your webcam. *Stara szmata* is Polish for "old rag".
 
 ![Froggy](public/miniatures/froggy.png) ![Cool Banana](public/miniatures/cool-banana.png) ![Teddy](public/miniatures/teddy.png)
 
